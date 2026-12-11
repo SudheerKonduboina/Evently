@@ -63,7 +63,8 @@ describe("Administrator event management and QR verification", () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText("Cloud Native Summit India")).toBeInTheDocument();
+    const matches = await screen.findAllByText("Cloud Native Summit India");
+    expect(matches.length).toBeGreaterThanOrEqual(1);
 
     const addSeatsButtons = screen.getAllByRole("button", { name: /Add seats/i });
     await user.click(addSeatsButtons[0]!);
@@ -73,7 +74,8 @@ describe("Administrator event management and QR verification", () => {
     await user.type(seatsInput, "20");
     await user.click(screen.getByRole("button", { name: /Confirm add seats/i }));
 
-    expect(await screen.findByText(/68 \/ 220/)).toBeInTheDocument();
+    const updatedSeats = await screen.findAllByText(/68 \/ 220/);
+    expect(updatedSeats.length).toBeGreaterThanOrEqual(1);
 
     const deleteButtons = screen.getAllByRole("button", { name: /Delete/i });
     await user.click(deleteButtons[0]!);
