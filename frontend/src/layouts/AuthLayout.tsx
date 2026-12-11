@@ -13,7 +13,7 @@ interface AuthLayoutProps {
 
 export function AuthLayout({ title, subtitle, children }: AuthLayoutProps) {
   return (
-    <div className="flex min-h-screen flex-col justify-center bg-slate-50 px-4 py-10 sm:px-6 lg:px-8">
+    <main className="flex min-h-screen flex-col justify-center bg-slate-50 px-4 py-10 sm:px-6 lg:px-8">
       <div className="mx-auto w-full max-w-md">
         <div className="mb-8 text-center">
           <Link
@@ -31,10 +31,10 @@ export function AuthLayout({ title, subtitle, children }: AuthLayoutProps) {
           <p className="mt-1.5 text-sm text-slate-600">{subtitle}</p>
         </div>
 
-        <main className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs sm:p-8">
+        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs sm:p-8">
           {children}
-        </main>
+        </section>
       </div>
-    </div>
+    </main>
   );
 }
