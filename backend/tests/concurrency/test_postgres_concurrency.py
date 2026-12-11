@@ -140,3 +140,88 @@ def test_concurrent_bookings_and_cancellations_preserve_inventory_invariant() ->
             assert final_event.seats_available == 5
     finally:
         engine.dispose()
+
+
+@requires_postgres
+@pytest.mark.concurrency
+def test_concurrent_add_seats_and_booking_preserve_inventory_in_postgres() -> None:
+    assert _LIVE_DB_URL is not None
+    engine = create_engine(_LIVE_DB_URL, pool_pre_ping=True, pool_size=6)
+    session_factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    settings = build_test_settings(database_url=_LIVE_DB_URL)
+    clock = UtcClock()
+
+    try:
+        with session_factory() as setup_session:
+            admin = User(
+                id=uuid4(),
+                name="AddSeats Admin",
+                email=f"add-conc-{uuid4()}@example.com",
+                password_hash=Argon2PasswordHasher().hash("AdminStrongPass123!"),
+                role=UserRole.ADMIN.value,
+                is_active=True,
+                created_at=clock.now(),
+                updated_at=clock.now(),
+            )
+            with SqlAlchemyUnitOfWork(setup_session):
+                setup_session.add(admin)
+
+            event_svc = EventService(
+                unit_of_work_factory=lambda: SqlAlchemyUnitOfWork(setup_session),
+                event_repository=SqlAlchemyEventRepository(setup_session),
+                media_repository=SqlAlchemyMediaRepository(setup_session),
+                clock=clock,
+                settings=settings,
+            )
+            event = event_svc.create_event(
+                admin_id=admin.id,
+                event_code=f"ADDSEAT-{uuid4().hex[:8].upper()}",
+                name="Concurrent AddSeats Event",
+                description=None,
+                venue="Hall A",
+                category="conference",
+                event_datetime=clock.now() + timedelta(days=5),
+                ticket_price=Decimal("400.00"),
+                seats_available=10,
+                media_id=None,
+            )
+
+        barrier = threading.Barrier(2)
+
+        def run_add_seats() -> int:
+            barrier.wait(timeout=10)
+            with session_factory() as s:
+                svc = EventService(
+                    unit_of_work_factory=lambda: SqlAlchemyUnitOfWork(s),
+                    event_repository=SqlAlchemyEventRepository(s),
+                    media_repository=SqlAlchemyMediaRepository(s),
+                    clock=clock,
+                    settings=settings,
+                )
+                return svc.add_seats(event_id=event.id, seats=5).seats_available
+
+        def run_book() -> int:
+            barrier.wait(timeout=10)
+            with session_factory() as s:
+                svc = BookingService(
+                    unit_of_work_factory=lambda: SqlAlchemyUnitOfWork(s),
+                    event_repository=SqlAlchemyEventRepository(s),
+                    booking_repository=SqlAlchemyBookingRepository(s),
+                    clock=clock,
+                    settings=settings,
+                )
+                return svc.create_booking(user_id=admin.id, event_id=event.id, tickets=4).tickets
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            add_fut = pool.submit(run_add_seats)
+            book_fut = pool.submit(run_book)
+            add_fut.result(timeout=15)
+            assert book_fut.result(timeout=15) == 4
+
+        with session_factory() as verify_session:
+            final_event = SqlAlchemyEventRepository(verify_session).get_by_id(event.id)
+            assert final_event is not None
+            assert final_event.total_capacity == 15
+            assert final_event.seats_available == 11
+    finally:
+        engine.dispose()

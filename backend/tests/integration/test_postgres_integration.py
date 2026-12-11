@@ -20,7 +20,13 @@ from app.core.security.password_hasher import Argon2PasswordHasher
 from app.core.security.token_provider import JwtTokenProvider
 from app.database.engine import check_database_connectivity
 from app.database.unit_of_work import SqlAlchemyUnitOfWork
-from app.exceptions.domain import DuplicateEventCodeError, InsufficientSeatsError
+from app.exceptions.domain import (
+    BookingNotFoundError,
+    DuplicateEventCodeError,
+    EventHasActiveBookingsError,
+    EventNotFoundError,
+    InsufficientSeatsError,
+)
 from app.modules.auth.repository import SqlAlchemyRefreshSessionRepository
 from app.modules.auth.service import AuthService
 from app.modules.bookings.repository import SqlAlchemyBookingRepository
@@ -177,5 +183,212 @@ def test_refresh_token_rotation_persists_linked_replacement_in_postgres() -> Non
             assert new_row is not None
             assert old_row.revoked_at is not None
             assert old_row.replaced_by_id == new_row.id
+    finally:
+        engine.dispose()
+
+
+@requires_postgres
+@pytest.mark.integration
+def test_inventory_lifecycle_historical_pricing_search_and_soft_delete_in_postgres() -> None:
+    assert _LIVE_DB_URL is not None
+    engine = create_engine(_LIVE_DB_URL, pool_pre_ping=True)
+    session_factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    settings = build_test_settings(database_url=_LIVE_DB_URL)
+    clock = UtcClock()
+    hasher = Argon2PasswordHasher()
+
+    try:
+        with session_factory() as session:
+            admin = User(
+                id=uuid4(),
+                name="Lifecycle Admin",
+                email=f"lifecycle-admin-{uuid4()}@example.com",
+                password_hash=hasher.hash("AdminStrongPass123!"),
+                role=UserRole.ADMIN.value,
+                is_active=True,
+                created_at=clock.now(),
+                updated_at=clock.now(),
+            )
+            customer_a = User(
+                id=uuid4(),
+                name="Customer Alpha",
+                email=f"cust-a-{uuid4()}@example.com",
+                password_hash=hasher.hash("StrongCustomerPass123!"),
+                role=UserRole.USER.value,
+                is_active=True,
+                created_at=clock.now(),
+                updated_at=clock.now(),
+            )
+            customer_b = User(
+                id=uuid4(),
+                name="Customer Beta",
+                email=f"cust-b-{uuid4()}@example.com",
+                password_hash=hasher.hash("StrongCustomerPass123!"),
+                role=UserRole.USER.value,
+                is_active=True,
+                created_at=clock.now(),
+                updated_at=clock.now(),
+            )
+            with SqlAlchemyUnitOfWork(session):
+                session.add_all([admin, customer_a, customer_b])
+
+            event_svc = EventService(
+                unit_of_work_factory=lambda: SqlAlchemyUnitOfWork(session),
+                event_repository=SqlAlchemyEventRepository(session),
+                media_repository=SqlAlchemyMediaRepository(session),
+                clock=clock,
+                settings=settings,
+            )
+            booking_svc = BookingService(
+                unit_of_work_factory=lambda: SqlAlchemyUnitOfWork(session),
+                event_repository=SqlAlchemyEventRepository(session),
+                booking_repository=SqlAlchemyBookingRepository(session),
+                clock=clock,
+                settings=settings,
+            )
+
+            unique_tag = uuid4().hex[:8].upper()
+            primary_dt = clock.now() + timedelta(days=10)
+            primary_event = event_svc.create_event(
+                admin_id=admin.id,
+                event_code=f"LIFE-{unique_tag}",
+                name=f"Symphony {unique_tag}",
+                description="Full-stack Postgres lifecycle event",
+                venue=f"Grand Hall {unique_tag}",
+                category="concert",
+                event_datetime=primary_dt,
+                ticket_price=Decimal("1000.00"),
+                seats_available=100,
+                media_id=None,
+            )
+            disposable_event = event_svc.create_event(
+                admin_id=admin.id,
+                event_code=f"DISP-{unique_tag}",
+                name=f"Disposable {unique_tag}",
+                description=None,
+                venue="Room B",
+                category="workshop",
+                event_datetime=clock.now() + timedelta(days=15),
+                ticket_price=Decimal("250.00"),
+                seats_available=10,
+                media_id=None,
+            )
+
+            # Verify PostgreSQL multi-filter search and upcoming/admin listings
+            upcoming, upcoming_total = event_svc.list_upcoming(page=1, page_size=20)
+            admin_events, admin_total = event_svc.list_admin_events(page=1, page_size=20)
+            assert upcoming_total >= 2
+            assert admin_total >= 2
+            assert any(e.id == primary_event.id for e in upcoming)
+            assert any(e.id == disposable_event.id for e in admin_events)
+
+            matched, matched_total = event_svc.search_events(
+                name=unique_tag,
+                venue="Grand Hall",
+                category="concert",
+                date_from=primary_dt.date(),
+                date_to=primary_dt.date(),
+                min_price=Decimal("0.00"),
+                max_price=Decimal("1500.00"),
+                sort_by="ticket_price",
+                sort_order="asc",
+            )
+            assert matched_total == 1
+            assert matched[0].id == primary_event.id
+
+            primary_event_id = primary_event.id
+            primary_code = primary_event.event_code
+            primary_name = primary_event.name
+            primary_desc = primary_event.description
+            primary_venue = primary_event.venue
+            primary_cat = primary_event.category
+            disposable_event_id = disposable_event.id
+            customer_a_id = customer_a.id
+            customer_b_id = customer_b.id
+
+            # Exact Part 5 Section 1 inventory lifecycle:
+            # 100 -> -3 -> -5 -> +20 -> cancel 3 = 115 / 120
+            booking_a = booking_svc.create_booking(
+                user_id=customer_a_id,
+                event_id=primary_event_id,
+                tickets=3,
+                idempotency_key=f"life-a-{unique_tag}",
+            )
+            assert booking_a.total_price == Decimal("3000.00")
+            booking_a_id = booking_a.id
+
+            booking_b = booking_svc.create_booking(
+                user_id=customer_b_id,
+                event_id=primary_event_id,
+                tickets=5,
+            )
+            assert booking_b.total_price == Decimal("5000.00")
+            booking_b_id = booking_b.id
+
+            added_event = event_svc.add_seats(event_id=primary_event_id, seats=20)
+            assert added_event.total_capacity == 120
+            assert added_event.seats_available == 112
+
+            # Historical pricing check: raise price to 1500.00 without altering existing bookings
+            event_svc.update_event(
+                event_id=primary_event_id,
+                event_code=primary_code,
+                name=primary_name,
+                description=primary_desc,
+                venue=primary_venue,
+                category=primary_cat,
+                event_datetime=primary_dt,
+                ticket_price=Decimal("1500.00"),
+                media_id=None,
+            )
+            new_booking_after_price_bump = booking_svc.create_booking(
+                user_id=customer_a_id,
+                event_id=primary_event_id,
+                tickets=2,
+            )
+            assert new_booking_after_price_bump.total_price == Decimal("3000.00")
+
+            booking_svc.cancel_booking(
+                booking_id=new_booking_after_price_bump.id,
+                user_id=customer_a_id,
+            )
+            booking_svc.cancel_booking(booking_id=booking_a_id, user_id=customer_a_id)
+
+            # Customer B cannot access Customer A's booking
+            with pytest.raises(BookingNotFoundError):
+                booking_svc.get_my_booking(booking_id=booking_a_id, user_id=customer_b_id)
+
+            # Soft-delete refuses active bookings, permits unused event
+            with pytest.raises(EventHasActiveBookingsError):
+                event_svc.delete_event(primary_event_id)
+
+            event_svc.delete_event(disposable_event_id)
+            with pytest.raises(EventNotFoundError):
+                event_svc.get_event(disposable_event_id)
+
+        # Fresh session proves durable PostgreSQL invariants + historical pricing
+        with session_factory() as verify_session:
+            final_event = SqlAlchemyEventRepository(verify_session).get_by_id(primary_event_id)
+            assert final_event is not None
+            assert final_event.total_capacity == 120
+            assert final_event.seats_available == 115
+
+            booking_repo = SqlAlchemyBookingRepository(verify_session)
+            persisted_a = booking_repo.get_by_id_and_owner(booking_a_id, customer_a_id)
+            persisted_b = booking_repo.get_by_id_and_owner(booking_b_id, customer_b_id)
+            assert persisted_a is not None and persisted_a.status == "cancelled"
+            assert persisted_a.total_price == Decimal("3000.00")
+            assert persisted_b is not None and persisted_b.status == "confirmed"
+            assert persisted_b.total_price == Decimal("5000.00")
+
+            a_views, a_total = BookingService(
+                unit_of_work_factory=lambda: SqlAlchemyUnitOfWork(verify_session),
+                event_repository=SqlAlchemyEventRepository(verify_session),
+                booking_repository=booking_repo,
+                clock=clock,
+                settings=settings,
+            ).list_my_bookings(user_id=customer_a_id, status="cancelled")
+            assert a_total >= 2
+            assert any(v.booking.id == booking_a_id for v in a_views)
     finally:
         engine.dispose()
