@@ -47,8 +47,10 @@ export function BookEventDialog({
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState(makeIdempotencyKey);
 
+  const eventId = event?.id;
+
   useEffect(() => {
-    if (isOpen && event) {
+    if (isOpen && eventId) {
       setRawQuantity("1");
       setValidationError(null);
       setServerError(null);
@@ -56,7 +58,7 @@ export function BookEventDialog({
       setConfirmedBooking(null);
       setIdempotencyKey(makeIdempotencyKey());
     }
-  }, [isOpen, event?.id]);
+  }, [isOpen, eventId]);
 
   if (!event) {
     return null;

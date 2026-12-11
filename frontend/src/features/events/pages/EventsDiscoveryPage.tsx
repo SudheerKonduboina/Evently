@@ -99,10 +99,22 @@ export function EventsDiscoveryPage() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
   const requestSeqRef = useRef(0);
+  const lastDebouncedSyncRef = useRef<{ name: string; venue: string }>({
+    name: committedFilters.name ?? "",
+    venue: committedFilters.venue ?? "",
+  });
 
   useEffect(() => {
-    setNameInput(committedFilters.name ?? "");
-    setVenueInput(committedFilters.venue ?? "");
+    const urlName = committedFilters.name ?? "";
+    const urlVenue = committedFilters.venue ?? "";
+    if (urlName !== lastDebouncedSyncRef.current.name) {
+      lastDebouncedSyncRef.current.name = urlName;
+      setNameInput(urlName);
+    }
+    if (urlVenue !== lastDebouncedSyncRef.current.venue) {
+      lastDebouncedSyncRef.current.venue = urlVenue;
+      setVenueInput(urlVenue);
+    }
   }, [committedFilters.name, committedFilters.venue]);
 
   useEffect(() => {
@@ -115,19 +127,25 @@ export function EventsDiscoveryPage() {
       ) {
         return;
       }
-      const next = new URLSearchParams(searchParams);
-      if (trimmedName) next.set("name", trimmedName);
-      else next.delete("name");
+      lastDebouncedSyncRef.current = { name: trimmedName, venue: trimmedVenue };
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (trimmedName) next.set("name", trimmedName);
+          else next.delete("name");
 
-      if (trimmedVenue) next.set("venue", trimmedVenue);
-      else next.delete("venue");
+          if (trimmedVenue) next.set("venue", trimmedVenue);
+          else next.delete("venue");
 
-      next.set("page", "1");
-      setSearchParams(next, { replace: true });
+          next.set("page", "1");
+          return next;
+        },
+        { replace: true },
+      );
     }, 250);
 
     return () => window.clearTimeout(timer);
-  }, [nameInput, venueInput, committedFilters.name, committedFilters.venue, searchParams, setSearchParams]);
+  }, [nameInput, venueInput, committedFilters.name, committedFilters.venue, setSearchParams]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -172,14 +190,16 @@ export function EventsDiscoveryPage() {
   }, [committedFilters, reloadTick]);
 
   const updateFilterParam = (key: string, value: string) => {
-    const next = new URLSearchParams(searchParams);
-    if (value) {
-      next.set(key, value);
-    } else {
-      next.delete(key);
-    }
-    next.set("page", "1");
-    setSearchParams(next);
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (value) {
+        next.set(key, value);
+      } else {
+        next.delete(key);
+      }
+      next.set("page", "1");
+      return next;
+    });
   };
 
   const clearAllFilters = () => {
@@ -190,17 +210,21 @@ export function EventsDiscoveryPage() {
 
   const handleSortChange = (combined: string) => {
     const [sortBy = "event_datetime", sortOrder = "asc"] = combined.split(":");
-    const next = new URLSearchParams(searchParams);
-    next.set("sort_by", sortBy);
-    next.set("sort_order", sortOrder);
-    next.set("page", "1");
-    setSearchParams(next);
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set("sort_by", sortBy);
+      next.set("sort_order", sortOrder);
+      next.set("page", "1");
+      return next;
+    });
   };
 
   const handlePageChange = (nextPage: number) => {
-    const next = new URLSearchParams(searchParams);
-    next.set("page", String(nextPage));
-    setSearchParams(next);
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set("page", String(nextPage));
+      return next;
+    });
   };
 
   const filtersApplied = hasActiveFilters(committedFilters);

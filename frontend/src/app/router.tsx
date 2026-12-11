@@ -1,7 +1,7 @@
 import { lazy, Suspense } from "react";
 import { createBrowserRouter } from "react-router-dom";
 
-import { Spinner } from "../components/ui/Spinner";
+import { RouteLoadingFallback } from "../components/feedback/RouteLoadingFallback";
 import { AdminLayout } from "../layouts/AdminLayout";
 import { CustomerLayout } from "../layouts/CustomerLayout";
 import { ForbiddenPage } from "../pages/ForbiddenPage";
@@ -62,14 +62,6 @@ const AdminVerifyTicketPage = lazy(() =>
     default: m.AdminVerifyTicketPage,
   })),
 );
-
-function RouteLoadingFallback() {
-  return (
-    <div className="flex min-h-[40vh] items-center justify-center">
-      <Spinner size="md" label="Loading view" />
-    </div>
-  );
-}
 
 export const routeConfig = [
   {

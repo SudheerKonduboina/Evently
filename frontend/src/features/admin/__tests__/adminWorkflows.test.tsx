@@ -71,12 +71,18 @@ describe("Administrator event management and QR verification", () => {
 
     const seatsInput = screen.getByLabelText(/Additional seats/i);
     await user.clear(seatsInput);
+    await user.type(seatsInput, "0");
+    await user.click(screen.getByRole("button", { name: /Confirm add seats/i }));
+    expect(await screen.findByText(/whole number of at least 1 seat/i)).toBeInTheDocument();
+
+    await user.clear(seatsInput);
     await user.type(seatsInput, "20");
     await user.click(screen.getByRole("button", { name: /Confirm add seats/i }));
 
     const updatedSeats = await screen.findAllByText(/68 \/ 220/);
     expect(updatedSeats.length).toBeGreaterThanOrEqual(1);
 
+    await user.type(screen.getByLabelText(/Filter loaded events/i), "Cloud");
     const deleteButtons = screen.getAllByRole("button", { name: /Delete/i });
     await user.click(deleteButtons[0]!);
     await user.click(screen.getByRole("button", { name: /Confirm delete/i }));
@@ -84,6 +90,13 @@ describe("Administrator event management and QR verification", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Cannot delete an event with confirmed bookings.",
     );
+    await user.click(screen.getByRole("button", { name: /^Cancel$/i }));
+
+    // Trigger mobile card buttons (second instance of Add seats / Delete in DOM)
+    await user.click(screen.getAllByRole("button", { name: /Add seats/i })[1]!);
+    await user.click(screen.getByRole("button", { name: /^Cancel$/i }));
+    await user.click(screen.getAllByRole("button", { name: /Delete/i })[1]!);
+    await user.click(screen.getByRole("button", { name: /^Cancel$/i }));
   });
 
   it("creates a new event and surfaces duplicate event code conflict", async () => {
@@ -126,6 +139,10 @@ describe("Administrator event management and QR verification", () => {
       </MemoryRouter>,
     );
 
+    const formBtn = screen.getByRole("button", { name: /Create event/i });
+    await user.click(formBtn);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Complete all required event fields/i);
+
     await user.type(screen.getByLabelText(/Event code/i), "DUP-101");
     await user.type(screen.getByLabelText(/Event name/i), "Architecture Expo");
     await user.type(screen.getByLabelText(/Venue/i), "Chennai Trade Centre");
@@ -135,8 +152,13 @@ describe("Administrator event management and QR verification", () => {
     await user.type(screen.getByLabelText(/Ticket price/i), "1200");
     await user.clear(screen.getByLabelText(/Initial seats/i));
     await user.type(screen.getByLabelText(/Initial seats/i), "150");
+    await user.type(screen.getByLabelText(/Description/i), "Architecture summit description");
 
-    await user.click(screen.getByRole("button", { name: /Create event/i }));
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    const badMime = new File(["exec"], "payload.txt", { type: "text/plain" });
+    await user.upload(fileInput, badMime);
+
+    await user.click(formBtn);
     expect(await screen.findByRole("alert")).toHaveTextContent("Event code DUP-101 already exists.");
 
     await user.clear(screen.getByLabelText(/Event code/i));
@@ -194,6 +216,9 @@ describe("Administrator event management and QR verification", () => {
     );
 
     const tokenInput = screen.getByLabelText(/QR ticket token/i);
+    await user.click(screen.getByRole("button", { name: /Verify ticket/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Paste or scan a QR ticket token/i);
+
     await user.type(tokenInput, "valid-hmac-token");
     await user.click(screen.getByRole("button", { name: /Verify ticket/i }));
 

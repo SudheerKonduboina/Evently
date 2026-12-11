@@ -71,12 +71,25 @@ describe("Booking workflow, confirmation, cancellation, and PDF ticket download"
     expect(await screen.findByText(/at least 1 ticket/i)).toBeInTheDocument();
 
     await user.clear(qtyInput);
-    await user.type(qtyInput, "3");
+    await user.type(qtyInput, "999");
+    await user.click(screen.getByRole("button", { name: /Confirm booking/i }));
+    expect(await screen.findByText(/Only 48 seats are currently available/i)).toBeInTheDocument();
+
+    await user.clear(qtyInput);
+    await user.type(qtyInput, "4");
+    await user.click(screen.getByRole("button", { name: /Decrease ticket quantity/i }));
     await user.click(screen.getByRole("button", { name: /Confirm booking/i }));
 
     expect(await screen.findByText("Booking confirmed")).toBeInTheDocument();
     expect(screen.getByText("BK-20270520-NEW1")).toBeInTheDocument();
     expect(onBooked).toHaveBeenCalledTimes(1);
+
+    server.use(
+      http.get(`${TEST_API_BASE}/bookings/99999999-9999-4999-8999-999999999999/ticket`, () => {
+        return new HttpResponse(new Blob(["%PDF"], { type: "application/pdf" }), { status: 200 });
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: /Download PDF ticket/i }));
   });
 
   it("displays conflict error cleanly when backend rejects insufficient inventory", async () => {
@@ -153,12 +166,17 @@ describe("Booking workflow, confirmation, cancellation, and PDF ticket download"
 
     await user.click(cancelButtons[0]!);
     expect(screen.getByRole("dialog", { name: /Cancel booking/i })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Keep booking/i }));
+    await user.click(screen.getAllByRole("button", { name: /Cancel booking/i })[0]!);
 
     await user.click(screen.getByRole("button", { name: /Confirm cancellation/i }));
 
     await waitFor(() => {
       expect(screen.queryByRole("button", { name: /Cancel booking/i })).not.toBeInTheDocument();
     });
+
+    await user.click(screen.getByRole("button", { name: /^Cancelled$/i }));
+    await user.click(screen.getByRole("button", { name: /^All$/i }));
   });
 
   it("downloads PDF ticket binary safely and revokes object URL", async () => {
@@ -192,6 +210,12 @@ describe("Booking workflow, confirmation, cancellation, and PDF ticket download"
       expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
       expect(revokeObjectUrlSpy).toHaveBeenCalledWith("blob:http://localhost/ticket-pdf");
     });
+
+    await user.click(screen.getByRole("button", { name: /^Confirmed$/i }));
+    await user.type(screen.getByLabelText(/Filter displayed bookings/i), "ABCD");
+    expect(screen.getByText("BK-20270520-ABCD")).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText(/^Sort$/i), "asc");
+    await user.click(screen.getByRole("button", { name: /BK-20270520-ABCD/i }));
 
     createObjectUrlSpy.mockRestore();
     revokeObjectUrlSpy.mockRestore();

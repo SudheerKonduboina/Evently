@@ -119,4 +119,59 @@ describe("Authentication pages", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Invalid email or password.");
     expect(useAuthStore.getState().status).toBe("unauthenticated");
   });
+
+  it("redirects administrators to /admin on login and handles registration conflict 409", async () => {
+    const user = userEvent.setup();
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={["/login"]}>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/admin" element={<div>Admin Console Destination</div>} />
+          <Route path="/events" element={<div>Customer Events Dashboard</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await user.type(screen.getByLabelText(/Email address/i), "admin@evently.local");
+    await user.type(screen.getByLabelText(/^Password/i), "AdminStrongPass15");
+    await user.click(screen.getByRole("button", { name: /Sign in/i }));
+    expect(await screen.findByText("Admin Console Destination")).toBeInTheDocument();
+    unmount();
+
+    useAuthStore.getState().resetAuth();
+    server.use(
+      http.post(`${TEST_API_BASE}/auth/register`, () => {
+        return HttpResponse.json(
+          {
+            success: false,
+            error: {
+              code: "EMAIL_ALREADY_EXISTS",
+              message: "An account with this email already exists.",
+              details: [],
+            },
+          },
+          { status: 409 },
+        );
+      }),
+    );
+
+    render(
+      <MemoryRouter initialEntries={["/register"]}>
+        <Routes>
+          <Route path="/register" element={<RegisterPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await user.type(screen.getByLabelText(/Full name/i), "Aarav Sharma");
+    await user.type(screen.getByLabelText(/Email address/i), "aarav@example.com");
+    await user.type(screen.getByLabelText(/^Password/i), "CorrectHorseBattery15");
+    await user.type(screen.getByLabelText(/Confirm password/i), "CorrectHorseBattery15");
+    await user.click(screen.getByRole("button", { name: /Create account/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "An account with this email already exists.",
+    );
+  });
 });

@@ -20,7 +20,26 @@ describe("Events discovery, search filters, and details", () => {
     });
   });
 
-  it("renders upcoming events with accurate availability and disables Book on sold-out events", async () => {
+  it("renders upcoming events with accurate availability, thumbnail fallback, and disables Book on sold-out events", async () => {
+    server.use(
+      http.get(`${TEST_API_BASE}/events`, () => {
+        const items = [
+          {
+            ...mockEventsList[0]!,
+            seats_available: 5,
+            thumbnail_url: "/api/media/events/1/thumbnail",
+          },
+          mockEventsList[1]!,
+        ];
+        return HttpResponse.json({
+          success: true,
+          message: null,
+          data: items,
+          meta: { page: 1, page_size: 12, total_items: 2, total_pages: 1 },
+        });
+      }),
+    );
+
     render(
       <MemoryRouter initialEntries={["/events"]}>
         <Routes>
@@ -31,8 +50,11 @@ describe("Events discovery, search filters, and details", () => {
 
     expect(await screen.findByText("Cloud Native Summit India")).toBeInTheDocument();
     expect(screen.getByText("Indie Acoustic Nights")).toBeInTheDocument();
-    expect(screen.getByText(/48 seats left/i)).toBeInTheDocument();
+    expect(screen.getByText(/5 seats left/i)).toBeInTheDocument();
     expect(screen.getAllByText(/Sold out/i).length).toBeGreaterThanOrEqual(1);
+
+    const cardImg = screen.getByAltText("Cloud Native Summit India");
+    cardImg.dispatchEvent(new Event("error"));
 
     const bookButton = screen.getByRole("button", { name: /Book tickets/i });
     const soldOutButton = screen.getByRole("button", { name: /^Sold out$/i });
@@ -102,5 +124,114 @@ describe("Events discovery, search filters, and details", () => {
     expect(
       screen.getByText(/Full-day architecture summit covering distributed systems/i),
     ).toBeInTheDocument();
+
+    await userEvent.setup().click(screen.getByRole("button", { name: /Book tickets/i }));
+    expect(await screen.findByRole("dialog", { name: /Book tickets/i })).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: /^Cancel$/i }));
+  });
+
+  it("supports category chips, venue/price/sort filters, pagination, and error retry", async () => {
+    const user = userEvent.setup();
+    let failFirst = true;
+
+    server.use(
+      http.get(`${TEST_API_BASE}/events`, ({ request }) => {
+        if (failFirst) {
+          failFirst = false;
+          return HttpResponse.json(
+            {
+              success: false,
+              error: { code: "DB_UNAVAILABLE", message: "Events DB temporary failure", details: [] },
+            },
+            { status: 503 },
+          );
+        }
+        const url = new URL(request.url);
+        const page = Number(url.searchParams.get("page") ?? "1");
+        return HttpResponse.json({
+          success: true,
+          message: null,
+          data: [mockEventsList[0]!],
+          meta: { page, page_size: 12, total_items: 24, total_pages: 2 },
+        });
+      }),
+    );
+
+    render(
+      <MemoryRouter initialEntries={["/events"]}>
+        <Routes>
+          <Route path="/events" element={<EventsDiscoveryPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("Events DB temporary failure")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Try again/i }));
+    expect(await screen.findByText("Cloud Native Summit India")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /^Next$/i }));
+    await user.click(screen.getByRole("button", { name: /^Filters$/i }));
+    await user.click(screen.getByRole("button", { name: /^Technology$/i }));
+    await user.type(screen.getByLabelText(/Search by venue/i), "Bengaluru");
+    await user.type(screen.getByLabelText(/From date/i), "2027-01-01");
+    await user.type(screen.getByLabelText(/To date/i), "2027-12-31");
+    await user.type(screen.getByLabelText(/Min price/i), "100");
+    await user.type(screen.getByLabelText(/Max price/i), "2000");
+    await user.selectOptions(screen.getByLabelText(/Sort by/i), "ticket_price:desc");
+
+    const venueChip = await screen.findByRole("button", { name: /Venue: Bengaluru/i });
+    await user.click(venueChip);
+    await user.click(screen.getByRole("button", { name: /Category: Technology/i }));
+    await user.click(screen.getByRole("button", { name: /Book tickets/i }));
+    expect(await screen.findByRole("dialog", { name: /Book tickets/i })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^Cancel$/i }));
+  });
+
+  it("renders EventDetailsPage 404 state, image fallback, and started-event alert cleanly", async () => {
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={[`/events/${mockEventsList[2]!.id}`]}>
+        <Routes>
+          <Route path="/events/:eventId" element={<EventDetailsPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText(/already started/i)).toBeInTheDocument();
+
+    let missingCalls = 0;
+    server.use(
+      http.get(`${TEST_API_BASE}/events/00000000-0000-0000-0000-000000000000`, () => {
+        missingCalls += 1;
+        if (missingCalls === 1) {
+          return HttpResponse.json(
+            { success: false, error: { code: "NOT_FOUND", message: "Event not found.", details: [] } },
+            { status: 404 },
+          );
+        }
+        return HttpResponse.json({
+          success: true,
+          message: null,
+          data: {
+            ...mockEventsList[0]!,
+            seats_available: 5,
+            thumbnail_url: "/api/media/events/1/thumbnail",
+            image_url: "/api/media/events/1/cover",
+          },
+          meta: null,
+        });
+      }),
+    );
+
+    render(
+      <MemoryRouter initialEntries={["/events/00000000-0000-0000-0000-000000000000"]}>
+        <Routes>
+          <Route path="/events/:eventId" element={<EventDetailsPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText("Event not found.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Try again/i }));
+    const heroImg = await screen.findByAltText("Cloud Native Summit India");
+    heroImg.dispatchEvent(new Event("error"));
   });
 });

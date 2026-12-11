@@ -73,4 +73,30 @@ describe("RouteGuards", () => {
 
     expect(screen.getByText("Admin Home")).toBeInTheDocument();
   });
+
+  it("shows loading screen while session is initializing and redirects unauthenticated admin attempts", () => {
+    useAuthStore.setState({ status: "initializing", user: null, accessToken: null });
+    const { unmount } = render(
+      <MemoryRouter initialEntries={["/"]}>
+        <Routes>
+          <Route path="/" element={<RootRedirect />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.getByText(/Verifying session/i)).toBeInTheDocument();
+    unmount();
+
+    useAuthStore.getState().resetAuth();
+    render(
+      <MemoryRouter initialEntries={["/admin/events"]}>
+        <Routes>
+          <Route path="/login" element={<div>Admin Login Redirect</div>} />
+          <Route element={<AdminRoute />}>
+            <Route path="/admin/events" element={<div>Protected Admin</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.getByText("Admin Login Redirect")).toBeInTheDocument();
+  });
 });

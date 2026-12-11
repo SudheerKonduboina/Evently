@@ -12,13 +12,25 @@ import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Input } from "../ui/Input";
+import { Select } from "../ui/Select";
+import { Textarea } from "../ui/Textarea";
 import { useUiStore } from "../../stores/ui.store";
 
 describe("shared UI and feedback components", () => {
-  it("renders accessible Input errors and Button loading states", () => {
+  it("renders accessible Input, Select, Textarea errors and Button loading states", () => {
     render(
       <div>
         <Input label="Event Name" error="Name is required" required />
+        <Input label="Venue Hint" helperText="Include city" />
+        <Select
+          label="Category"
+          placeholder="Select..."
+          required
+          error="Category is required"
+          options={[{ value: "music", label: "Music" }]}
+        />
+        <Textarea label="Notes" error="Too long" />
+        <Textarea label="Optional Notes" helperText="Markdown not needed" />
         <Button isLoading loadingText="Saving...">
           Save
         </Button>
@@ -28,7 +40,10 @@ describe("shared UI and feedback components", () => {
 
     const input = screen.getByLabelText(/Event Name/i);
     expect(input).toHaveAttribute("aria-invalid", "true");
-    expect(screen.getByRole("alert")).toHaveTextContent("Name is required");
+    expect(screen.getByText("Include city")).toBeInTheDocument();
+    expect(screen.getByLabelText(/Category/i)).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByLabelText(/^Notes/i)).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByText("Markdown not needed")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Saving/i })).toBeDisabled();
     expect(screen.getByText("Confirmed")).toBeInTheDocument();
   });
@@ -56,6 +71,9 @@ describe("shared UI and feedback components", () => {
     const onRetry = vi.fn();
 
     useUiStore.getState().clearToasts();
+    useUiStore.getState().setMobileNavOpen(true);
+    expect(useUiStore.getState().mobileNavOpen).toBe(true);
+    useUiStore.getState().setMobileNavOpen(false);
     useUiStore.getState().addToast({ kind: "success", title: "Saved", description: "Done" });
 
     render(

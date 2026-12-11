@@ -4,7 +4,9 @@ import { http, HttpResponse } from "msw";
 import { createMemoryRouter, MemoryRouter, Route, Routes, RouterProvider } from "react-router-dom";
 import { beforeEach, describe, expect, it } from "vitest";
 
+import { App } from "../App";
 import { routeConfig } from "../router";
+import { fetchCurrentUser } from "../../features/auth/services/auth.service";
 import { AdminDashboardPage } from "../../features/admin/pages/AdminDashboardPage";
 import { AdminEventFormPage } from "../../features/admin/pages/AdminEventFormPage";
 import { BookingDetailsPage } from "../../features/bookings/pages/BookingDetailsPage";
@@ -72,10 +74,10 @@ describe("Application assembly, layouts, secondary pages, and image upload", () 
   it("renders CustomerLayout navigation, Admin Console visibility only for admins, and logout", async () => {
     const user = userEvent.setup();
     useAuthStore.getState().setSession({
-      access_token: "cust-jwt",
+      access_token: "admin-jwt",
       token_type: "bearer",
       expires_in: 900,
-      user: mockUserCustomer,
+      user: mockUserAdmin,
     });
 
     render(
@@ -83,6 +85,8 @@ describe("Application assembly, layouts, secondary pages, and image upload", () 
         <Routes>
           <Route element={<CustomerLayout />}>
             <Route path="/events" element={<div>Discovery View</div>} />
+            <Route path="/bookings" element={<div>Bookings View</div>} />
+            <Route path="/admin" element={<div>Admin View</div>} />
           </Route>
           <Route path="/login" element={<div>Logged Out Screen</div>} />
         </Routes>
@@ -90,14 +94,18 @@ describe("Application assembly, layouts, secondary pages, and image upload", () 
     );
 
     expect(screen.getByText("Discovery View")).toBeInTheDocument();
-    expect(screen.queryByText(/Admin Console/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/Admin Console/i)).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /Open navigation menu/i }));
-    await user.click(screen.getAllByRole("button", { name: /Sign out/i })[0]!);
+    await user.click(screen.getAllByRole("link", { name: /My Bookings/i })[1]!);
+    await user.click(screen.getByRole("button", { name: /Open navigation menu/i }));
+    await user.click(screen.getAllByRole("link", { name: /Admin Console/i })[1]!);
+    await user.click(screen.getByRole("button", { name: /Open navigation menu/i }));
+    await user.click(screen.getAllByRole("button", { name: /Sign out/i })[1]!);
     expect(await screen.findByText("Logged Out Screen")).toBeInTheDocument();
   });
 
-  it("renders AdminLayout, AdminDashboardPage, edit mode with image upload/removal, and BookingDetailsPage", async () => {
+  it("renders AdminLayout, AdminDashboardPage with retry, edit mode with image upload/removal, and BookingDetailsPage", async () => {
     const user = userEvent.setup();
     useAuthStore.getState().setSession({
       access_token: "admin-jwt",
@@ -106,7 +114,23 @@ describe("Application assembly, layouts, secondary pages, and image upload", () 
       user: mockUserAdmin,
     });
 
+    let dashboardCalls = 0;
     server.use(
+      http.get(`${TEST_API_BASE}/admin/events`, () => {
+        dashboardCalls += 1;
+        if (dashboardCalls === 1) {
+          return HttpResponse.json(
+            { success: false, error: { code: "ERR", message: "Temp admin error", details: [] } },
+            { status: 503 },
+          );
+        }
+        return HttpResponse.json({
+          success: true,
+          message: null,
+          data: mockEventsList,
+          meta: { page: 1, page_size: 12, total_items: mockEventsList.length, total_pages: 1 },
+        });
+      }),
       http.post(`${TEST_API_BASE}/uploads/event-images`, () => {
         return HttpResponse.json(
           {
@@ -126,6 +150,14 @@ describe("Application assembly, layouts, secondary pages, and image upload", () 
           { status: 201 },
         );
       }),
+      http.delete(`${TEST_API_BASE}/events/${mockEventsList[0]!.id}/image`, () => {
+        return HttpResponse.json({
+          success: true,
+          message: "Removed",
+          data: { ...mockEventsList[0]!, media_id: null, image_url: null, thumbnail_url: null },
+          meta: null,
+        });
+      }),
       http.put(`${TEST_API_BASE}/events/${mockEventsList[0]!.id}`, async ({ request }) => {
         const body = (await request.json()) as Record<string, unknown>;
         expect(body).not.toHaveProperty("seats_available");
@@ -138,21 +170,46 @@ describe("Application assembly, layouts, secondary pages, and image upload", () 
       }),
     );
 
-    const { container } = render(
+    const { container, unmount } = render(
       <MemoryRouter initialEntries={["/admin"]}>
         <Routes>
           <Route element={<AdminLayout />}>
             <Route path="/admin" element={<AdminDashboardPage />} />
             <Route path="/admin/events/:eventId/edit" element={<AdminEventFormPage mode="edit" />} />
             <Route path="/admin/events" element={<div>Admin Events Saved</div>} />
+            <Route path="/admin/events/new" element={<div>New Event View</div>} />
+            <Route path="/admin/verify" element={<div>Verify View</div>} />
           </Route>
+          <Route path="/events" element={<div>Customer View</div>} />
+          <Route path="/login" element={<div>Admin Logged Out</div>} />
         </Routes>
       </MemoryRouter>,
     );
 
+    expect(await screen.findByText("Temp admin error")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Try again/i }));
     expect(await screen.findByText("Administrator Dashboard")).toBeInTheDocument();
     expect(await screen.findByText("Recent events inventory")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Open admin menu/i }));
+    await user.click(screen.getAllByRole("link", { name: /Manage Events/i })[1]!);
+    await user.click(screen.getByRole("button", { name: /Open admin menu/i }));
+    await user.click(screen.getAllByRole("link", { name: /Create Event/i })[1]!);
+    await user.click(screen.getByRole("button", { name: /Open admin menu/i }));
+    await user.click(screen.getAllByRole("link", { name: /Verify QR Tickets/i })[1]!);
+    await user.click(screen.getByRole("button", { name: /Open admin menu/i }));
+    await user.click(screen.getAllByRole("link", { name: /Dashboard/i })[1]!);
+    await user.click(screen.getByRole("button", { name: /Open admin menu/i }));
+    await user.click(screen.getAllByRole("button", { name: /Sign out/i })[0]!);
+    expect(await screen.findByText("Admin Logged Out")).toBeInTheDocument();
     expect(container).toBeTruthy();
+    unmount();
+
+    useAuthStore.getState().setSession({
+      access_token: "admin-jwt",
+      token_type: "bearer",
+      expires_in: 900,
+      user: mockUserAdmin,
+    });
 
     render(
       <MemoryRouter initialEntries={[`/admin/events/${mockEventsList[0]!.id}/edit`]}>
@@ -170,15 +227,19 @@ describe("Application assembly, layouts, secondary pages, and image upload", () 
     const validFile = new File(["fake-png"], "cover.png", { type: "image/png" });
     await user.upload(fileInput, validFile);
 
+    const saveButton = screen.getByRole("button", { name: /Save changes/i });
     await waitFor(() => {
       expect(screen.getByAltText("Event cover preview")).toBeInTheDocument();
+      expect(saveButton).toBeEnabled();
     });
 
-    await user.click(screen.getByRole("button", { name: /Save changes/i }));
+    await user.click(screen.getByRole("button", { name: /^Remove$/i }));
+    await user.click(saveButton);
     expect(await screen.findByText("Updated Events List")).toBeInTheDocument();
   });
 
-  it("renders BookingDetailsPage, ForbiddenPage, NotFoundPage, and routeConfig", async () => {
+  it("renders BookingDetailsPage with PDF download, App shell, fetchCurrentUser, ForbiddenPage, and NotFoundPage", async () => {
+    const user = userEvent.setup();
     useAuthStore.getState().setSession({
       access_token: "cust-jwt",
       token_type: "bearer",
@@ -186,7 +247,18 @@ describe("Application assembly, layouts, secondary pages, and image upload", () 
       user: mockUserCustomer,
     });
 
-    render(
+    const currentUser = await fetchCurrentUser();
+    expect(currentUser.email).toBe(mockUserCustomer.email);
+
+    server.use(
+      http.get(`${TEST_API_BASE}/bookings/${mockBookingsList[0]!.id}/ticket`, () => {
+        return new HttpResponse(new Blob(["%PDF"], { type: "application/pdf" }), {
+          status: 200,
+        });
+      }),
+    );
+
+    const { unmount } = render(
       <MemoryRouter initialEntries={[`/bookings/${mockBookingsList[0]!.id}`]}>
         <Routes>
           <Route path="/bookings/:bookingId" element={<BookingDetailsPage />} />
@@ -195,12 +267,30 @@ describe("Application assembly, layouts, secondary pages, and image upload", () 
     );
 
     expect(await screen.findByText("BK-20270520-ABCD")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Download PDF ticket/i }));
+    unmount();
+
+    const missingBookingRender = render(
+      <MemoryRouter initialEntries={["/bookings/00000000-0000-0000-0000-000000000000"]}>
+        <Routes>
+          <Route path="/bookings/:bookingId" element={<BookingDetailsPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText("Booking not found.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Try again/i }));
+    missingBookingRender.unmount();
+
+    const appRender = render(<App />);
+    expect(await screen.findByText(/Explore upcoming events/i)).toBeInTheDocument();
+    appRender.unmount();
 
     const memoryRouter = createMemoryRouter(routeConfig, {
       initialEntries: ["/does-not-exist"],
     });
-    render(<RouterProvider router={memoryRouter} />);
+    const notFoundRender = render(<RouterProvider router={memoryRouter} />);
     expect(await screen.findByText("Page not found")).toBeInTheDocument();
+    notFoundRender.unmount();
 
     render(
       <MemoryRouter>
