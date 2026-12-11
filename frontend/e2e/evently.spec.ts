@@ -102,13 +102,32 @@ test.describe("Part 5 Section 1 — Live Customer Full-Stack Integration", () =>
     const eventsAxe = await new AxeBuilder({ page }).analyze();
     expect(eventsAxe.violations).toEqual([]);
 
-    // 3. Combined search filters through GET /api/events/search
+    // 3. Combined search filters through GET /api/events/search + URL persistence across reload
     await page.getByRole("button", { name: /Clear all filters/i }).click();
     await page.getByLabel(/Search by event name/i).fill("AI Engineering");
     await expect(page.getByText("AI Engineering Workshop")).toBeVisible();
     await expect(page.getByText("Future Technology Summit")).not.toBeVisible();
     await page.getByRole("button", { name: /Clear all filters/i }).click();
     await expect(page.getByText("Future Technology Summit")).toBeVisible();
+
+    await page.getByLabel(/Search by venue/i).fill("Hyderabad");
+    await page.getByLabel(/^Category$/i).selectOption("conference");
+    await page.getByLabel(/Min price/i).fill("1000");
+    await page.getByLabel(/Max price/i).fill("2000");
+    await page.getByLabel(/Sort by/i).selectOption("ticket_price:asc");
+    await expect(page).toHaveURL(/venue=Hyderabad/);
+    await expect(page).toHaveURL(/category=conference/);
+    await expect(page.getByText("Future Technology Summit")).toBeVisible();
+    await expect(page.getByText("AI Engineering Workshop")).not.toBeVisible();
+
+    await page.reload();
+    await expect(page.getByText("Future Technology Summit")).toBeVisible();
+    await expect(page.getByText("AI Engineering Workshop")).not.toBeVisible();
+    if (await filtersBtn.isVisible()) {
+      await filtersBtn.click();
+    }
+    await page.getByRole("button", { name: /Clear all filters/i }).click();
+    await expect(page.getByText("AI Engineering Workshop")).toBeVisible();
 
     // 4. Open Event Details and book 2 tickets for AI Engineering Workshop (dynamic N -> N-2 seats)
     await page.getByRole("link", { name: "AI Engineering Workshop" }).click();
@@ -442,8 +461,73 @@ test.describe("Part 5 Sections 1–2 — Live Admin, Media, Inventory, QR & Auth
       await adminPage.getByRole("button", { name: /Verify ticket/i }).click();
       await expect(adminPage.getByText("Ticket verification failed")).toBeVisible();
 
-      // 11. Clean up primary E2E event now that all bookings are cancelled
+      // 11. Full-stack Sold-Out -> Add Seats recovery (#114) and clean teardown
+      const soldOutCode = `SOLD-${suffix}`;
+      const soldOutName = `Limited Seats ${suffix}`;
       await adminPage.getByRole("link", { name: "Manage Events", exact: true }).click();
+      await adminPage.getByRole("link", { name: /Create event/i }).first().click();
+      await adminPage.getByLabel(/Event code/i).fill(soldOutCode);
+      await adminPage.getByLabel(/Category/i).selectOption("workshop");
+      await adminPage.getByLabel(/Event name/i).fill(soldOutName);
+      await adminPage.getByLabel(/Venue/i).fill("Recovery Studio");
+      await adminPage.getByLabel(/Date & time/i).fill(eventLocalDt);
+      await adminPage.getByLabel(/Ticket price/i).fill("600");
+      await adminPage.getByLabel(/Initial seats/i).fill("2");
+      await adminPage.getByRole("button", { name: /^Create event$/i }).click();
+      await expect(adminPage).toHaveURL(/\/admin\/events$/);
+
+      await customerPage.goto("/events");
+      await customerPage.getByLabel(/Search by event name/i).fill(soldOutName);
+      await customerPage.getByRole("link", { name: soldOutName }).click();
+      await expect(customerPage.getByText("2 / 2")).toBeVisible();
+      await customerPage.getByRole("button", { name: /Book tickets/i }).click();
+      const soldBookDialog = customerPage.getByRole("dialog");
+      await soldBookDialog.getByLabel(/Number of tickets/i).fill("2");
+      await soldBookDialog.getByRole("button", { name: /^Confirm booking$/i }).click();
+      await expect(soldBookDialog.getByText("Reservation completed")).toBeVisible();
+      await soldBookDialog.getByRole("button", { name: /Close dialog/i }).click();
+
+      await expect(customerPage.getByText("0 / 2")).toBeVisible();
+      await expect(customerPage.getByText(/This event is currently sold out\./i)).toBeVisible();
+      await expect(
+        customerPage.getByRole("button", { name: /^Booking unavailable$/i }),
+      ).toBeDisabled();
+
+      await customerPage.getByRole("link", { name: /Explore Events/i }).first().click();
+      await customerPage.getByLabel(/Search by event name/i).fill(soldOutName);
+      await expect(customerPage.getByText(/Showing 1 of 1 upcoming event/i)).toBeVisible();
+      await expect(customerPage.getByRole("button", { name: /^Sold out$/i })).toBeDisabled();
+
+      // Admin adds 3 seats -> customer refreshes and can book again (0 -> 3/5 -> 2/5)
+      await adminPage.getByLabel(/Filter loaded events/i).fill(soldOutCode);
+      const soldOutRow = adminPage.locator("tbody tr").filter({ hasText: soldOutCode });
+      await soldOutRow.getByRole("button", { name: /Add seats/i }).click();
+      const recoveryDialog = adminPage.getByRole("dialog");
+      await recoveryDialog.getByLabel(/Additional seats/i).fill("3");
+      await recoveryDialog.getByRole("button", { name: /Confirm add seats/i }).click();
+      await expect(soldOutRow.getByText("3 / 5")).toBeVisible();
+
+      await customerPage.getByRole("link", { name: soldOutName }).click();
+      await expect(customerPage.getByText("3 / 5")).toBeVisible();
+      await customerPage.getByRole("button", { name: /Book tickets/i }).click();
+      const rebookDialog = customerPage.getByRole("dialog");
+      await rebookDialog.getByLabel(/Number of tickets/i).fill("1");
+      await rebookDialog.getByRole("button", { name: /Confirm booking/i }).click();
+      await expect(rebookDialog.getByText("Reservation completed")).toBeVisible();
+      await rebookDialog.getByRole("link", { name: /View My Bookings/i }).click();
+
+      // Cancel both bookings on soldOutName so admin deletes both temporary E2E events cleanly
+      for (let i = 0; i < 2; i += 1) {
+        await customerPage.getByRole("button", { name: /Cancel booking/i }).first().click();
+        await customerPage.getByRole("button", { name: /Confirm cancellation/i }).click();
+      }
+      await expect(customerPage.getByRole("button", { name: /Cancel booking/i })).toHaveCount(0);
+
+      await adminPage.getByLabel(/Filter loaded events/i).fill(soldOutCode);
+      await soldOutRow.getByRole("button", { name: /^Delete$/i }).click();
+      await adminPage.getByRole("button", { name: /Confirm delete/i }).click();
+      await expect(soldOutRow).toHaveCount(0);
+
       await adminPage.getByLabel(/Filter loaded events/i).fill(primaryCode);
       await primaryRow.getByRole("button", { name: /^Delete$/i }).click();
       await adminPage.getByRole("button", { name: /Confirm delete/i }).click();
