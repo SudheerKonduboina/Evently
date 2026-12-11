@@ -171,7 +171,7 @@ class AuthService:
         new_hash = self._tokens.hash_refresh_token(new_raw_refresh)
         user: User | None = None
 
-        with self._uow_factory():
+        with self._uow_factory() as uow:
             existing = self._session_repo.get_by_token_hash_for_update(token_hash)
             if existing is None:
                 raise InvalidTokenError()
@@ -196,8 +196,6 @@ class AuthService:
                     raise InvalidTokenError()
 
                 replacement_id = uuid4()
-                existing.revoked_at = now
-                existing.replaced_by_id = replacement_id
                 replacement = RefreshSession(
                     id=replacement_id,
                     user_id=user.id,
@@ -209,6 +207,10 @@ class AuthService:
                     created_at=now,
                 )
                 self._session_repo.add(replacement)
+                # Flush child replacement before referencing it on self-referential FK.
+                uow.flush()
+                existing.revoked_at = now
+                existing.replaced_by_id = replacement_id
 
         if reuse_detected_for_user is not None:
             logger.warning(
