@@ -17,6 +17,7 @@ from sqlalchemy.orm import sessionmaker
 from app.core.constants import UserRole
 from app.core.request_context import UtcClock
 from app.core.security.password_hasher import Argon2PasswordHasher
+from app.database.engine import check_database_connectivity
 from app.database.unit_of_work import SqlAlchemyUnitOfWork
 from app.exceptions.domain import DuplicateEventCodeError, InsufficientSeatsError
 from app.modules.bookings.repository import SqlAlchemyBookingRepository
@@ -64,6 +65,7 @@ def test_alembic_migrations_and_postgresql_constraints_and_rollback() -> None:
     clock = UtcClock()
 
     try:
+        assert check_database_connectivity(engine, timeout_seconds=3) is True
         with session_factory() as session:
             admin = User(
                 id=uuid4(),
