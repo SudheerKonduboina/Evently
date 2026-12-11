@@ -34,9 +34,10 @@ describe("Events discovery, search filters, and details", () => {
     expect(screen.getByText(/48 seats left/i)).toBeInTheDocument();
     expect(screen.getAllByText(/Sold out/i).length).toBeGreaterThanOrEqual(1);
 
-    const bookButtons = screen.getAllByRole("button", { name: /Book tickets/i });
-    expect(bookButtons[0]).toBeEnabled();
-    expect(bookButtons[1]).toBeDisabled();
+    const bookButton = screen.getByRole("button", { name: /Book tickets/i });
+    const soldOutButton = screen.getByRole("button", { name: /^Sold out$/i });
+    expect(bookButton).toBeEnabled();
+    expect(soldOutButton).toBeDisabled();
   });
 
   it("filters events through GET /api/events/search and supports clearing filters", async () => {
