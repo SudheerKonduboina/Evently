@@ -1,0 +1,15 @@
+export const ROUTES = {
+  home: "/",
+  login: "/login",
+  register: "/register",
+  events: "/events",
+  bookings: "/bookings",
+  admin: "/admin",
+  adminEvents: "/admin/events",
+  createEvent: "/admin/events/new",
+  verifyTickets: "/admin/verify",
+  forbidden: "/forbidden",
+  eventDetails: (eventId: string) => `/events/${encodeURIComponent(eventId)}`,
+  bookingDetails: (bookingId: string) => `/bookings/${encodeURIComponent(bookingId)}`,
+  editEvent: (eventId: string) => `/admin/events/${encodeURIComponent(eventId)}/edit`,
+} as const;
