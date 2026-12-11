@@ -1,0 +1,122 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { beforeEach, describe, expect, it } from "vitest";
+
+import { LoginPage } from "../pages/LoginPage";
+import { RegisterPage } from "../pages/RegisterPage";
+import { useAuthStore } from "../../../stores/auth.store";
+import { useUiStore } from "../../../stores/ui.store";
+import { TEST_API_BASE } from "../../../test/mocks/handlers";
+import { server } from "../../../test/mocks/server";
+
+describe("Authentication pages", () => {
+  beforeEach(() => {
+    useAuthStore.getState().resetAuth();
+    useUiStore.getState().clearToasts();
+  });
+
+  it("validates registration inputs including 15-character password policy and matching confirmation", async () => {
+    const user = userEvent.setup();
+
+    render(
+      <MemoryRouter initialEntries={["/register"]}>
+        <Routes>
+          <Route path="/register" element={<RegisterPage />} />
+          <Route path="/login" element={<div>Login Destination</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await user.type(screen.getByLabelText(/Full name/i), "Aarav Sharma");
+    await user.type(screen.getByLabelText(/Email address/i), "aarav@example.com");
+    await user.type(screen.getByLabelText(/^Password/i), "too-short");
+    await user.type(screen.getByLabelText(/Confirm password/i), "mismatch");
+    await user.click(screen.getByRole("button", { name: /Create account/i }));
+
+    expect(await screen.findByText(/at least 15 characters/i)).toBeInTheDocument();
+    expect(screen.getByText(/Passwords do not match/i)).toBeInTheDocument();
+  });
+
+  it("submits valid registration and navigates to login with confirmation banner", async () => {
+    const user = userEvent.setup();
+
+    render(
+      <MemoryRouter initialEntries={["/register"]}>
+        <Routes>
+          <Route path="/register" element={<RegisterPage />} />
+          <Route path="/login" element={<div>Login Destination</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await user.type(screen.getByLabelText(/Full name/i), "Aarav Sharma");
+    await user.type(screen.getByLabelText(/Email address/i), "aarav@example.com");
+    await user.type(screen.getByLabelText(/^Password/i), "CorrectHorseBattery15");
+    await user.type(screen.getByLabelText(/Confirm password/i), "CorrectHorseBattery15");
+    await user.click(screen.getByRole("button", { name: /Create account/i }));
+
+    expect(await screen.findByText("Login Destination")).toBeInTheDocument();
+    expect(useUiStore.getState().toasts[0]?.title).toMatch(/Account created/i);
+  });
+
+  it("authenticates user on login and stores JWT in memory only", async () => {
+    const user = userEvent.setup();
+
+    render(
+      <MemoryRouter initialEntries={["/login"]}>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/events" element={<div>Customer Events Dashboard</div>} />
+          <Route path="/admin" element={<div>Admin Dashboard</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await user.type(screen.getByLabelText(/Email address/i), "aarav@example.com");
+    await user.type(screen.getByLabelText(/^Password/i), "CorrectHorseBattery15");
+    await user.click(screen.getByRole("button", { name: /Sign in/i }));
+
+    await waitFor(() => {
+      expect(useAuthStore.getState().status).toBe("authenticated");
+    });
+    expect(useAuthStore.getState().accessToken).toBe("test-jwt-token");
+    expect(window.localStorage.length).toBe(0);
+    expect(await screen.findByText("Customer Events Dashboard")).toBeInTheDocument();
+  });
+
+  it("displays clear backend authentication failure without clearing form silently", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post(`${TEST_API_BASE}/auth/login`, () => {
+        return HttpResponse.json(
+          {
+            success: false,
+            error: {
+              code: "INVALID_CREDENTIALS",
+              message: "Invalid email or password.",
+              details: [],
+            },
+          },
+          { status: 401 },
+        );
+      }),
+    );
+
+    render(
+      <MemoryRouter initialEntries={["/login"]}>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await user.type(screen.getByLabelText(/Email address/i), "wrong@example.com");
+    await user.type(screen.getByLabelText(/^Password/i), "WrongPassword12345");
+    await user.click(screen.getByRole("button", { name: /Sign in/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Invalid email or password.");
+    expect(useAuthStore.getState().status).toBe("unauthenticated");
+  });
+});
