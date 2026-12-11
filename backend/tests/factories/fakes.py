@@ -5,8 +5,11 @@ from types import TracebackType
 from uuid import UUID
 
 from app.core.config import Settings
-from app.core.constants import BookingStatus, UserRole
+from app.core.constants import BookingStatus, SortDirection, UserRole
 from app.modules.auth.models import RefreshSession
+from app.modules.events.models import Event
+from app.modules.events.protocols import EventSearchCriteria
+from app.modules.media.models import MediaAsset
 from app.modules.users.models import User
 
 
@@ -120,9 +123,122 @@ class FakeRefreshSessionRepository:
                 session.revoked_at = revoked_at
 
 
+class FakeMediaRepository:
+    """In-memory implementation of MediaRepositoryProtocol."""
+
+    def __init__(self) -> None:
+        self.assets_by_id: dict[UUID, MediaAsset] = {}
+
+    def add(self, asset: MediaAsset) -> None:
+        self.assets_by_id[asset.id] = asset
+
+    def get_by_id(self, media_id: UUID) -> MediaAsset | None:
+        return self.assets_by_id.get(media_id)
+
+    def is_referenced_by_active_event(self, media_id: UUID) -> bool:
+        return False
+
+
+class FakeEventRepository:
+    """In-memory implementation of EventRepositoryProtocol."""
+
+    def __init__(self) -> None:
+        self.events_by_id: dict[UUID, Event] = {}
+        self.confirmed_counts: dict[UUID, int] = {}
+
+    def add(self, event: Event) -> None:
+        self.events_by_id[event.id] = event
+
+    def get_by_id(self, event_id: UUID, *, include_deleted: bool = False) -> Event | None:
+        event = self.events_by_id.get(event_id)
+        if event is None:
+            return None
+        if not include_deleted and event.deleted_at is not None:
+            return None
+        return event
+
+    def get_for_update(self, event_id: UUID) -> Event | None:
+        return self.get_by_id(event_id, include_deleted=False)
+
+    def get_by_code(self, event_code: str) -> Event | None:
+        for event in self.events_by_id.values():
+            if event.event_code == event_code:
+                return event
+        return None
+
+    def has_confirmed_bookings(self, event_id: UUID) -> bool:
+        return self.confirmed_counts.get(event_id, 0) > 0
+
+    def list_upcoming(
+        self,
+        *,
+        current_time: datetime,
+        page: int,
+        page_size: int,
+    ) -> tuple[list[Event], int]:
+        matching = [
+            e
+            for e in self.events_by_id.values()
+            if e.deleted_at is None and e.event_datetime > current_time
+        ]
+        matching.sort(key=lambda e: (e.event_datetime, str(e.id)))
+        total = len(matching)
+        offset = (page - 1) * page_size
+        return matching[offset : offset + page_size], total
+
+    def list_admin_events(
+        self,
+        *,
+        page: int,
+        page_size: int,
+    ) -> tuple[list[Event], int]:
+        matching = [e for e in self.events_by_id.values() if e.deleted_at is None]
+        matching.sort(key=lambda e: (e.event_datetime, str(e.id)))
+        total = len(matching)
+        offset = (page - 1) * page_size
+        return matching[offset : offset + page_size], total
+
+    def search(
+        self,
+        *,
+        criteria: EventSearchCriteria,
+        current_time: datetime,
+    ) -> tuple[list[Event], int]:
+        results: list[Event] = []
+        for event in self.events_by_id.values():
+            if event.deleted_at is not None or event.event_datetime <= current_time:
+                continue
+            if criteria.name and criteria.name.lower() not in event.name.lower():
+                continue
+            if criteria.venue and criteria.venue.lower() not in event.venue.lower():
+                continue
+            if criteria.category and event.category != criteria.category:
+                continue
+            if criteria.date_from and event.event_datetime < criteria.date_from:
+                continue
+            if criteria.date_to and event.event_datetime >= criteria.date_to:
+                continue
+            if criteria.min_price is not None and event.ticket_price < criteria.min_price:
+                continue
+            if criteria.max_price is not None and event.ticket_price > criteria.max_price:
+                continue
+            results.append(event)
+
+        reverse = criteria.sort_order == SortDirection.DESC
+        results.sort(
+            key=lambda e: (getattr(e, criteria.sort_by), str(e.id)),
+            reverse=reverse,
+        )
+        total = len(results)
+        offset = (criteria.page - 1) * criteria.page_size
+        return results[offset : offset + criteria.page_size], total
+
+
 __all__ = [
     "BookingStatus",
     "FakeClock",
+    "FakeEventRepository",
+    "FakeMediaRepository",
     "FakeRefreshSessionRepository",
     "FakeUnitOfWork",
     "FakeUserRepository",
