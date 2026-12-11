@@ -1,0 +1,80 @@
+"""Unit tests for ORM schema metadata, constraints, and UnitOfWork error translation.
+
+AI-assisted test specification reviewed against Part 2 Section 3 and Part 3 Sections 9-10.
+"""
+
+from unittest.mock import MagicMock
+
+import pytest
+from sqlalchemy.exc import IntegrityError, OperationalError
+
+from app.database.base import Base
+from app.database.models import register_models
+from app.database.unit_of_work import SqlAlchemyUnitOfWork, translate_database_error
+from app.exceptions.domain import (
+    DatabaseUnavailableError,
+    DuplicateEventCodeError,
+    EmailAlreadyExistsError,
+)
+
+
+@pytest.mark.unit
+def test_all_core_tables_and_constraints_are_registered_in_metadata() -> None:
+    register_models()
+    table_names = set(Base.metadata.tables.keys())
+    assert table_names == {
+        "users",
+        "refresh_sessions",
+        "media_assets",
+        "events",
+        "bookings",
+        "booking_idempotency_keys",
+    }
+
+    events_constraints = {c.name for c in Base.metadata.tables["events"].constraints if c.name}
+    assert "uq_events_event_code" in events_constraints
+    assert "ck_events_ticket_price_non_negative" in events_constraints
+    assert "ck_events_capacity_non_negative" in events_constraints
+    assert "ck_events_available_seats_non_negative" in events_constraints
+    assert "ck_events_available_seats_within_capacity" in events_constraints
+
+    bookings_constraints = {c.name for c in Base.metadata.tables["bookings"].constraints if c.name}
+    assert "uq_bookings_reference" in bookings_constraints
+    assert "ck_bookings_tickets_positive" in bookings_constraints
+    assert "ck_bookings_total_matches_unit_times_tickets" in bookings_constraints
+    assert "ck_bookings_cancelled_at_consistency" in bookings_constraints
+
+
+@pytest.mark.unit
+def test_translate_database_error_maps_known_constraints_safely() -> None:
+    orig_email = MagicMock(sqlstate="23505", diag=MagicMock(constraint_name="uq_users_email"))
+    exc_email = IntegrityError("INSERT", {}, orig_email)
+    assert isinstance(translate_database_error(exc_email), EmailAlreadyExistsError)
+
+    orig_event = MagicMock(sqlstate="23505", diag=MagicMock(constraint_name="uq_events_event_code"))
+    exc_event = IntegrityError("INSERT", {}, orig_event)
+    assert isinstance(translate_database_error(exc_event), DuplicateEventCodeError)
+
+    orig_unknown = MagicMock(sqlstate="23505", diag=MagicMock(constraint_name="uq_other"))
+    exc_unknown = IntegrityError("INSERT", {}, orig_unknown)
+    assert type(translate_database_error(exc_unknown)) is IntegrityError
+
+    exc_conn = OperationalError("SELECT 1", {}, Exception("connection refused"))
+    assert isinstance(translate_database_error(exc_conn), DatabaseUnavailableError)
+
+
+@pytest.mark.unit
+def test_unit_of_work_rolls_back_on_exception_and_commits_on_success() -> None:
+    session = MagicMock()
+    uow = SqlAlchemyUnitOfWork(session)
+
+    with uow:
+        pass
+    session.commit.assert_called_once()
+    session.rollback.assert_not_called()
+
+    session.reset_mock()
+    with pytest.raises(RuntimeError), uow:
+        raise RuntimeError("boom")
+    session.rollback.assert_called_once()
+    session.commit.assert_not_called()
