@@ -556,3 +556,212 @@ test.describe("Part 5 Sections 1–2 — Live Admin, Media, Inventory, QR & Auth
     }
   });
 });
+
+test.describe("Part 6 Section 7 — Multi-Context Concurrency & Network Fault Recovery", () => {
+  test("CONCURRENT-E2E-001 & CANCEL-E2E-006: simultaneous 5-seat booking race and admin non-owner denial", async ({
+    browser,
+    request,
+  }) => {
+    const adminEmail = process.env.E2E_ADMIN_EMAIL;
+    const adminPassword = process.env.E2E_ADMIN_PASSWORD;
+    test.skip(
+      !adminEmail || !adminPassword,
+      "Set E2E_ADMIN_EMAIL and E2E_ADMIN_PASSWORD to run live concurrency acceptance.",
+    );
+
+    const apiBase = "http://127.0.0.1:8000/api";
+    const suffix = Date.now();
+    const custAEmail = `e2e.conca.${suffix}@example.com`;
+    const custBEmail = `e2e.concb.${suffix}@example.com`;
+    const pw = `StrongRacePass!${suffix}`;
+
+    const adminLogin = await request.post(`${apiBase}/auth/login`, {
+      data: { email: adminEmail, password: adminPassword },
+    });
+    expect(adminLogin.status()).toBe(200);
+    const adminToken = (await adminLogin.json()).data.access_token as string;
+
+    for (const email of [custAEmail, custBEmail]) {
+      const reg = await request.post(`${apiBase}/auth/register`, {
+        data: { name: "Race Customer", email, password: pw },
+      });
+      expect(reg.status()).toBe(201);
+    }
+
+    const evtRes = await request.post(`${apiBase}/events`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+      data: {
+        event_code: `CONCE2E-${suffix}`,
+        name: `Race Event ${suffix}`,
+        venue: "Race Hall",
+        category: "conference",
+        event_datetime: "2027-08-15T12:00:00Z",
+        ticket_price: "500.00",
+        seats_available: 5,
+      },
+    });
+    expect(evtRes.status()).toBe(201);
+    const eventId = (await evtRes.json()).data.id as string;
+
+    const ctxA = await browser.newContext();
+    const ctxB = await browser.newContext();
+    try {
+      const loginA = await ctxA.request.post(`${apiBase}/auth/login`, {
+        data: { email: custAEmail, password: pw },
+      });
+      const loginB = await ctxB.request.post(`${apiBase}/auth/login`, {
+        data: { email: custBEmail, password: pw },
+      });
+      const tokenA = (await loginA.json()).data.access_token as string;
+      const tokenB = (await loginB.json()).data.access_token as string;
+
+      // Simultaneous 4-ticket requests against 5 available seats
+      const [resA, resB] = await Promise.all([
+        ctxA.request.post(`${apiBase}/events/${eventId}/book`, {
+          headers: { Authorization: `Bearer ${tokenA}` },
+          data: { tickets: 4 },
+        }),
+        ctxB.request.post(`${apiBase}/events/${eventId}/book`, {
+          headers: { Authorization: `Bearer ${tokenB}` },
+          data: { tickets: 4 },
+        }),
+      ]);
+
+      const statuses = [resA.status(), resB.status()].sort((a, b) => a - b);
+      expect(statuses).toEqual([201, 409]);
+
+      const winnerToken = resA.status() === 201 ? tokenA : tokenB;
+      const winnerPayload = resA.status() === 201 ? await resA.json() : await resB.json();
+      const winningBookingId = winnerPayload.data.id as string;
+
+      const evCheck = await request.get(`${apiBase}/events/${eventId}`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      expect((await evCheck.json()).data.seats_available).toBe(1);
+
+      // CANCEL-E2E-006: Admin cannot cancel another customer's booking
+      const adminCancelAttempt = await request.post(`${apiBase}/bookings/${winningBookingId}/cancel`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      expect(adminCancelAttempt.status()).toBe(404);
+
+      // Clean owner cancellation & event soft-delete teardown
+      expect(
+        (
+          await request.post(`${apiBase}/bookings/${winningBookingId}/cancel`, {
+            headers: { Authorization: `Bearer ${winnerToken}` },
+          })
+        ).status(),
+      ).toBe(200);
+      expect(
+        (
+          await request.delete(`${apiBase}/events/${eventId}`, {
+            headers: { Authorization: `Bearer ${adminToken}` },
+          })
+        ).status(),
+      ).toBe(204);
+    } finally {
+      await ctxA.close();
+      await ctxB.close();
+    }
+  });
+
+  test("RELIABILITY-E2E-001/006 (Fault Injection): event list recovery and lost post-commit booking response", async ({
+    page,
+    request,
+  }) => {
+    const adminEmail = process.env.E2E_ADMIN_EMAIL;
+    const adminPassword = process.env.E2E_ADMIN_PASSWORD;
+    test.skip(
+      !adminEmail || !adminPassword,
+      "Set E2E_ADMIN_EMAIL and E2E_ADMIN_PASSWORD to run fault-injection acceptance.",
+    );
+
+    const apiBase = "http://127.0.0.1:8000/api";
+    const suffix = Date.now();
+    const custEmail = `e2e.fault.${suffix}@example.com`;
+    const pw = `StrongFaultPass!${suffix}`;
+
+    const adminToken = (
+      await (
+        await request.post(`${apiBase}/auth/login`, {
+          data: { email: adminEmail, password: adminPassword },
+        })
+      ).json()
+    ).data.access_token as string;
+
+    await request.post(`${apiBase}/auth/register`, {
+      data: { name: "Fault Customer", email: custEmail, password: pw },
+    });
+
+    const eventName = `Fault Recovery Summit ${suffix}`;
+    const eventId = (
+      await (
+        await request.post(`${apiBase}/events`, {
+          headers: { Authorization: `Bearer ${adminToken}` },
+          data: {
+            event_code: `FLT-${suffix}`,
+            name: eventName,
+            venue: "Fault Lab",
+            category: "technology",
+            event_datetime: "2027-08-20T12:00:00Z",
+            ticket_price: "700.00",
+            seats_available: 10,
+          },
+        })
+      ).json()
+    ).data.id as string;
+
+    try {
+      // 1. Abort initial GET /api/events once -> verify ErrorState + Try again recovery
+      let failInitialEvents = true;
+      await page.route("**/api/events?*", async (route) => {
+        if (failInitialEvents) {
+          failInitialEvents = false;
+          await route.abort("failed");
+          return;
+        }
+        await route.continue();
+      });
+
+      await page.goto("/login");
+      await page.getByLabel(/Email address/i).fill(custEmail);
+      await page.getByLabel(/^Password/i).fill(pw);
+      await page.getByRole("button", { name: /Sign in/i }).click();
+
+      await expect(page.getByText(/Could not load upcoming events/i)).toBeVisible();
+      await page.getByRole("button", { name: /Try again/i }).click();
+      await expect(page.getByText(eventName)).toBeVisible();
+      await page.unroute("**/api/events?*");
+
+      // 2. Drop response AFTER real FastAPI+PostgreSQL commit completes (fault injection)
+      await page.getByRole("link", { name: eventName }).click();
+      await expect(page).toHaveURL(new RegExp(`/events/${eventId}$`));
+      await page.getByRole("button", { name: /Book tickets/i }).click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByLabel(/Number of tickets/i).fill("2");
+
+      await page.route(`**/api/events/${eventId}/book`, async (route) => {
+        await route.fetch();
+        await route.abort("failed");
+      });
+
+      await dialog.getByRole("button", { name: /Confirm booking/i }).click();
+      await expect(dialog.getByRole("link", { name: /Open My Bookings/i })).toBeVisible();
+      await page.unroute(`**/api/events/${eventId}/book`);
+
+      await dialog.getByRole("link", { name: /Open My Bookings/i }).click();
+      await expect(page).toHaveURL(/\/bookings$/);
+      await expect(page.getByText(eventName)).toBeVisible();
+
+      // Clean up committed booking
+      await page.getByRole("button", { name: /Cancel booking/i }).first().click();
+      await page.getByRole("button", { name: /Confirm cancellation/i }).click();
+      await expect(page.getByRole("button", { name: /Cancel booking/i })).toHaveCount(0);
+    } finally {
+      await request.delete(`${apiBase}/events/${eventId}`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+    }
+  });
+});
