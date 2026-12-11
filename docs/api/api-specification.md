@@ -1,4 +1,20 @@
-# Stage 5 — REST API Contract & Endpoint Specification
+# REST API Reference & OpenAPI Specification (Part 7 — Section 3)
+
+**API Base URL (Local):** `http://localhost:8000/api`  
+**Interactive Docs (Swagger UI):** `http://localhost:8000/docs` · **ReDoc:** `http://localhost:8000/redoc`  
+**Exported OpenAPI Schema (`3.1.0`):** [openapi.json](./openapi.json) *(generated from `create_app()` covering `21` paths / `24` HTTP operations)*
+
+---
+
+## 0. Interactive Swagger Authorization Guide
+
+1. Start PostgreSQL and FastAPI (`uvicorn app.main:app --reload` inside `backend/`), then open `http://localhost:8000/docs`.
+2. Expand **`POST /api/auth/register`** (to create a standard `user`) or **`POST /api/auth/login`** (for a customer or provisioned administrator) and submit your credentials (`min_length=15` password policy for registration).
+3. Copy `data.access_token` from the JSON response.
+4. Click **Authorize** (`HTTPBearer` / JWT Bearer scheme) in Swagger UI, paste the raw access token, and submit.
+5. Execute protected customer or administrator endpoints directly inside Swagger UI (`Authorization: Bearer <token>` is sent automatically). Note that browser refresh-cookie rotation (`POST /api/auth/refresh`, `Path=/api/auth`, `HttpOnly`, `SameSite=Lax`) also enforces `Origin`/`Referer` matching against `CORS_ALLOWED_ORIGINS`.
+
+*(Important: Swagger UI examples never embed real tokens, secrets, or seeded admin passwords. OpenAPI `HTTPBearer` declares authentication metadata, while FastAPI dependencies enforce JWT verification, RBAC roles, and booking ownership on every request.)*
 
 ---
 
@@ -116,11 +132,115 @@
 | `EVENT_HAS_ACTIVE_BOOKINGS` | `409` | Delete event blocked by confirmed bookings |
 | `TICKET_NOT_AVAILABLE` | `409` | Ticket download requested for cancelled booking |
 | `IDEMPOTENCY_CONFLICT` | `409` | Same `Idempotency-Key` reused with different payload |
-| `FILE_TOO_LARGE` | `413` | Upload/request exceeds byte limit |
+| `CONCURRENCY_CONFLICT` | `409` | PostgreSQL serialization/deadlock/lock-timeout (`40001`/`40P01`/`55P03`) after transaction rollback |
+| `METHOD_NOT_ALLOWED` | `405` | Unsupported HTTP method on a registered route |
+| `FILE_TOO_LARGE` | `413` | Upload/request exceeds byte limit (`Content-Length` or streaming body guard) |
 | `UNSUPPORTED_IMAGE_FORMAT` | `415` | Non-JPEG/PNG/WebP image or SVG/GIF |
-| `REQUEST_VALIDATION_FAILED` | `422` | Schema, date range, price range, or image dimension error |
+| `REQUEST_VALIDATION_FAILED` | `422` | Schema, strict-integer, date range, price range, or image dimension error |
 | `RATE_LIMIT_EXCEEDED` | `429` | Rate limit reached (includes `Retry-After`) |
 | `TICKET_GENERATION_FAILED` | `500` | PDF rendering failure |
 | `MEDIA_STORAGE_FAILED` | `500` | Local storage write failure |
 | `INTERNAL_SERVER_ERROR` | `500` | Unhandled server exception |
 | `DATABASE_UNAVAILABLE` | `503` | PostgreSQL connection/health outage |
+| `SERVICE_UNAVAILABLE` | `503` | Database readiness probe failed (`/api/health/ready`) |
+
+---
+
+## 5. Executable JSON Contract Examples & Edge Cases
+
+*(All identifiers, emails, and tokens below are synthetic illustrative examples matching `app/modules/*/schemas.py`.)*
+
+### 5.1 Register & Login (`POST /api/auth/register`, `POST /api/auth/login`)
+
+**Register Request (`201 Created`):**
+```json
+{
+  "name": "Demo Customer",
+  "email": "customer@example.com",
+  "password": "ExampleOnlyPassword!2026"
+}
+```
+- Submitting `"role": "admin"` is rejected with **`422 REQUEST_VALIDATION_FAILED`** (`extra="forbid"`).
+- Passwords `< 15` characters, `> 128` characters, or entirely whitespace are rejected (`422`).
+
+**Login Response (`200 OK` + sets `HttpOnly` `eventpass_refresh_token` cookie):**
+```json
+{
+  "success": true,
+  "message": "Authenticated successfully.",
+  "data": {
+    "access_token": "<example-jwt-access-token>",
+    "token_type": "bearer",
+    "expires_in": 900,
+    "user": {
+      "id": "2c8d8f5c-3d44-4b5a-9b7a-111111111111",
+      "name": "Demo Customer",
+      "email": "customer@example.com",
+      "role": "user"
+    }
+  }
+}
+```
+
+### 5.2 Event Creation, Seat Addition & Multi-Filter Search (Administrator & Customer)
+
+**Create Event (`POST /api/events` — Admin only, `201 Created`):**
+```json
+{
+  "event_code": "EVT-TECH-001",
+  "name": "AI Engineering Summit",
+  "description": "Hands-on distributed systems and Python engineering workshop.",
+  "venue": "Bengaluru Convention Centre",
+  "category": "conference",
+  "event_datetime": "2030-06-15T18:30:00+05:30",
+  "ticket_price": "499.99",
+  "seats_available": 100
+}
+```
+
+**Combined Search (`GET /api/events/search` — Authenticated, `200 OK`):**
+```http
+GET /api/events/search?name=Summit&venue=Bengaluru&category=conference&date_from=2030-06-01&date_to=2030-06-30&min_price=100&max_price=1000&sort_by=event_datetime&sort_order=asc&page=1&page_size=12
+Authorization: Bearer <access-token>
+```
+- Filters combine with logical **`AND`**. `name` and `venue` escape `%`, `_`, and `\` before `ILIKE`. Date-only `date_from`/`date_to` convert `Asia/Kolkata` calendar boundaries to `[start_utc, end_next_day_utc)`. Returns `data: []` (`200`) on zero matches; `422` if `min_price > max_price` or `date_from > date_to`.
+
+**Add Seats (`POST /api/events/{id}/add-seats` — Admin only, `200 OK`):**
+```json
+{
+  "seats": 50
+}
+```
+Response `data`: `{"event_id": "...", "seats_added": 50, "total_capacity": 150, "seats_available": 150}`.
+
+### 5.3 Ticket Booking, Strict Integer Validation & Owner Cancellation
+
+**Book Tickets (`POST /api/events/{id}/book` — Optional `Idempotency-Key` header, `201 Created`):**
+```json
+{
+  "tickets": 3
+}
+```
+- Strict validation (`StrictInt`, `ge=1`, `extra="forbid"`): `0`, `-1`, `1.5`, `true`, `"2"`, `null`, `{}` and client-supplied `"total_price"` or `"user_id"` all fail with **`422 REQUEST_VALIDATION_FAILED`** and leave seats unchanged.
+- Response `data` includes server-computed `booking_reference`, `unit_price: "499.99"`, `total_price: "1499.97"`, `currency: "INR"`, `status: "confirmed"`, `booked_at`, `can_cancel`, `can_download_ticket`, and `ticket_download_url`.
+
+**Cancel Booking (`POST /api/bookings/{id}/cancel` — Owner only, empty body, `200 OK`):**
+```json
+{
+  "success": true,
+  "message": "Booking cancelled successfully.",
+  "data": {
+    "id": "5c14f3d9-6c44-4a2b-8f2a-222222222222",
+    "booking_reference": "BKG-ABCD123456",
+    "status": "cancelled",
+    "tickets_restored": 3,
+    "cancelled_at": "2030-06-02T10:00:00Z",
+    "can_cancel": false,
+    "can_download_ticket": false
+  }
+}
+```
+- Another user (or an administrator who does not own the booking) receives `404 BOOKING_NOT_FOUND` to avoid leaking existence of private booking UUIDs. Double cancellations return `409 BOOKING_ALREADY_CANCELLED`.
+
+### 5.4 Contract Reconciliation Summary (`Frontend <-> Backend`)
+Frontend TypeScript types and Axios service calls (`frontend/src/features/*/services/`, `frontend/src/services/apiClient.ts`) strictly mirror the canonical schema (`event_datetime`, `media_id`, stringified `Decimal` prices, `total_items`, `page_size`, `AuthTokenPayload`, and nested `error.code` envelopes), verified both via OpenAPI schema assertions (`tests/api/test_openapi_and_contracts.py`) and end-to-end PostgreSQL tests (`tests/api/test_api_postgres_e2e.py`).
