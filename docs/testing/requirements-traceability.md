@@ -1,7 +1,7 @@
-# Full-Stack Requirements Traceability & Engineering Handover (Part 5 — Section 7)
+# Full-Stack Requirements Traceability & Engineering Handover (Reconciled — Part 6 Section 10)
 
 **Verification Date:** 2026-12-11  
-**Classification:** **READY FOR FINAL ASSESSMENT REVIEW** *(Local PostgreSQL 17.12 + FastAPI + React/Vite)*  
+**Classification:** **READY FOR CANDIDATE REVIEW & ASSESSMENT SUBMISSION** *(Local PostgreSQL 17.12 + FastAPI + React 19 + Vite `6.4.6`; see [final-qa-readiness-report.md](./final-qa-readiness-report.md))*  
 **Primary Authority:** Incubyte assessment requirements documented in [requirement-analysis.md](../requirements/requirement-analysis.md) (`Event Ticket Booking System Incubyte Assessment.pdf` is not stored directly inside this repository).
 
 ---
@@ -71,7 +71,7 @@
 | **ENH-006/007** | On-demand PDF e-ticket + HMAC QR | `tickets/service.py`, `reportlab_renderer.py`, `signer.py`, `AdminVerifyTicketPage.tsx` | Unicode `₹` TTF rendering, `pypdf` extraction + QR pixel parity, `?token=` URL extraction & auto-verify, cancelled invalidation | **PASSED** |
 | **ENH-008/009** | Post-commit welcome & booking emails | `notifications/service.py`, `smtp_client.py`, `templates/emails/*` | `FakeEmailSender`, `SmtpEmailSender` STARTTLS mock test, CRLF guard, SMTP failure isolation, idempotent replay dedupe | **PASSED** |
 | **ENH-010** | Clean Architecture | `backend/app/modules/*`, `infrastructure/*`, `frontend/src/features/*` | Strict router → service → protocol/repo separation verified via unit/API/integration layers | **PASSED** |
-| **ENH-011** | ≥90% Backend coverage target | `pyproject.toml`, `vite.config.ts` | Backend `92.33%` combined statement+branch (`89/89`); Frontend `95.45%` stmts/lines, `85.68%` branches (`62/62`) | **PASSED** |
+| **ENH-011** | ≥90% Backend & Frontend coverage gates | `backend/scripts/check_coverage.py`, `pyproject.toml`, `vite.config.ts` | Backend **`124/124`**: Statements **`98.02%`**, Branches **`90.05%`**; Frontend **`83/83`**: Stmts/Lines **`97.66%`**, Branches **`90.09%`**, Functions **`94.19%`** | **PASSED** |
 | **ENH-012** | Resilience & error recovery | `AppErrorBoundary.tsx`, `OfflineBanner.tsx`, `errors.ts`, `EventDetailsPage.tsx`, `BookEventDialog.tsx` | JSON Blob error decoding, `Idempotency-Key` network-uncertainty preservation, `Try Again` boundary, A→B race guard, `pendingParamsRef` filter queue | **PASSED** |
 
 ---

@@ -17,9 +17,9 @@
 | :--- | :--- | :--- | :--- |
 | TypeScript Check | `npm run typecheck` | **Passed** (`0` errors) | Strict `tsc -b --noEmit` |
 | Static Linting | `npm run lint` | **Passed** (`0` errors, `0` warnings) | ESLint flat config + React Hooks rules |
-| Automated Test Suite | `npm run test:coverage` | **Passed** (`12` test files, **`83 / 83`** tests, `0` skipped) | Unit, component, Zustand store, route guard, security regression & MSW integration |
+| Automated Test Suite | `npm run test:coverage` | **Passed** (`12` test files, **`83 / 83`** tests, `0` skipped, `31.37s`) | Unit, component, Zustand store, route guard, security regression & MSW integration |
 | Coverage Thresholds | `vitest.config.ts` (`>= 90%` global) | **Passed** | Enforces Statements ≥90%, Branches ≥90%, Functions ≥90%, Lines ≥90% |
-| Production Build | `npm run build` | **Passed** (`1738` modules in `8.92s`) | `tsc -b && vite build` emits `dist/` chunks cleanly |
+| Production Build | `npm run build` | **Passed** (`1738` modules in `5.59s`) | `tsc -b && vite build` emits `dist/` chunks cleanly |
 | Bundle Secret Scan | `Select-String frontend/dist/assets/*.js` | **Passed** (`0` matches) | Zero `JWT_SECRET`, `TICKET_SIGNING_SECRET`, or DB URL leaks |
 | Dependency Audit | `npm audit --omit=dev` | **1 High Advisory** | `zod <4.6.6` (`GHSA-mrhx-c7xc-m3w5`); upgrade requires Zod v4 (`4.6.7`, breaking major deferred) |
 
@@ -30,7 +30,7 @@
 | Metric | Target (`vitest.config.ts`) | Actual | Status |
 | :--- | :---: | :---: | :--- |
 | Statements | ≥ 90% | **97.66%** | **Pass** |
-| Branches | ≥ 90% | **90.10%** | **Pass** |
+| Branches | ≥ 90% | **90.09%** | **Pass** |
 | Functions | ≥ 90% | **94.19%** | **Pass** |
 | Lines | ≥ 90% | **97.66%** | **Pass** |
 

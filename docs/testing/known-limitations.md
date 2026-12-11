@@ -1,8 +1,11 @@
 # Known Limitations & Environment Prerequisites
 
-1. **Cross-Browser Playwright Projects (`firefox`, `webkit`) & Captured Screenshots**:
-   - Desktop `chromium` (`3 passed`) and responsive `mobile-chrome` (`2 passed`) Playwright suites have been executed and verified against live PostgreSQL `17.12`, FastAPI, and Vite.
-   - `firefox` and `webkit` Playwright browser projects remain unexecuted in this local Windows environment, and visual screenshots (`docs/screenshots/`) are deferred until final documentation assembly rather than generated prematurely.
+1. **Cross-Browser Playwright Projects (`firefox`, `webkit`) & Mobile Scope**:
+   - Desktop `chromium` (`5 / 5 passed`, `33.0s`) and responsive `mobile-chrome` (`2 / 2 passed` on `--grep "Live Customer"`, `14.9s`) Playwright suites pass against live PostgreSQL `17.12`, FastAPI, and Vite, alongside captured responsive viewports in `docs/screenshots/` (`320px–1920px`).
+   - Desktop `firefox` and `webkit` Playwright binaries are not installed in this local Windows environment (**Not Executed**). Running non-customer desktop admin selectors directly on the `mobile-chrome` emulator hits mobile collapsed menu differences (admin nav collapsed under `"Open admin menu"`) and lazy chunk load races (`evently.spec.ts:225`, `:740`).
+2. **Mutation Testing & Benchmark Runtime Constraints**:
+   - Automated mutation testing (`mutmut` / `Stryker`) was **Not Executed** locally due to runtime cost; mitigated via explicit boundary tests, database `CHECK` constraints, and independent `>=90%` statement+branch enforcement.
+   - Local loopback throughput tests (`scripts/benchmark_local.py`) disable IP rate limiting (`RATE_LIMIT_ENABLED=false`) exclusively in temporary test instances and measure single-machine behavior, not cloud cluster scalability.
 2. **Local SMTP Delivery Verification & Email Failure Path**:
    - The default local runtime uses `EMAIL_BACKEND=console` with post-commit isolation. MIME construction, CRLF header injection protection, template escaping, STARTTLS SMTP client behavior, and SMTP failure isolation are verified in `backend/tests/unit/test_notifications_email.py`; an external live SMTP server (such as Mailpit) was not started separately in this phase.
 3. **Production Preview CORS Origin**:

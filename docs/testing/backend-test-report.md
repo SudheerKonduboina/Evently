@@ -1,8 +1,8 @@
-# Backend Test Report (Part 6 — Sections 1–5 & 8)
+# Backend Test Report (Part 6 — Sections 1–5, 8 & 10)
 
 **Execution Date:** 2026-12-11  
 **Environment:** Windows (`win32`), Python `3.12.1` (`backend\.venv`), FastAPI `0.167.0`, SQLAlchemy `2.0.59`, Alembic `1.20.1`, Pydantic `2.14.4`, PostgreSQL `17.12` (`event_booking_test` & `event_booking`)  
-**Static Analysis & Migrations:** `ruff check .` (`All checks passed!`) · `ruff check --select S app` (`All checks passed!`) · `ruff format --check .` (`132 files already formatted`) · `alembic check` (`No new upgrade operations detected.`) · DB audits (`TEST_DB_AUDIT_VIOLATIONS=0`, `DEV_DB_AUDIT_VIOLATIONS=0`)
+**Static Analysis & Migrations:** `ruff check .` (`All checks passed!`) · `ruff check --select S app` (`All checks passed!`) · `ruff format --check .` (`134 files already formatted`) · `alembic check` (`No new upgrade operations detected.`) · DB audits (`TEST_DB_AUDIT_VIOLATIONS=0`, `DEV_DB_AUDIT_VIOLATIONS=0`)
 
 ---
 
@@ -26,18 +26,18 @@ Runs completely offline with zero PostgreSQL server, HTTP server, or SMTP server
 
 ---
 
-## 2. Complete Backend Test Suite with Live PostgreSQL (`pytest --cov=app --cov-branch --cov-fail-under=90 -v`)
+## 2. Complete Backend Test Suite with Live PostgreSQL (`pytest --cov=app --cov-branch --cov-report=json:coverage.json -q` + `python -m scripts.check_coverage`)
 
-- **Total Tests Collected / Passed:** **`112 passed, 0 failed, 0 skipped`** (`47.21s`)
-  - **`77`** isolated unit tests (`tests/unit/`)
-  - **`16`** FastAPI HTTP API, OpenAPI contract & security boundary tests (`tests/api/`, including `test_api_postgres_e2e.py` full HTTP → live PostgreSQL workflow with zero repository fakes)
+- **Total Tests Collected / Passed:** **`124 passed, 0 failed, 0 skipped`** (`31.16s`)
+  - **`85+`** isolated unit tests (`tests/unit/`, including Section 10 config/logging/email/QR/token/database branch coverage tests)
+  - **`20`** FastAPI HTTP API, OpenAPI contract & security boundary tests (`tests/api/`, including CSRF `Referer`, streaming `413` `RequestSizeLimitMiddleware`, and `test_api_postgres_e2e.py` full HTTP → live PostgreSQL workflow with zero repository fakes)
   - **`8`** live PostgreSQL integration, Alembic, constraint & O(1) query-efficiency tests (`tests/integration/test_postgres_integration.py`)
   - **`8`** barrier-synchronized PostgreSQL concurrency, row-lock isolation, `lock_timeout` (`55P03`), AB/BA deadlock (`40P01`) & storm tests (`tests/concurrency/test_postgres_concurrency.py`)
   - **`3`** consolidated OWASP Top 10 / API Security Top 10 regression suites (`tests/security/test_owasp_security_controls.py`)
-- **Combined Statement + Branch Coverage:** **`94.92%`** (`2619` statements / `87` missed; `412` branches / `55` partial)
-  - `app/database/unit_of_work.py`: **`100%`** | `app/exceptions/domain.py`: **`100%`** | `app/exceptions/handlers.py`: **`96%`**
-  - `app/middleware/request_context.py`: **`100%`** | `app/middleware/security_headers.py`: **`100%`**
-  - `app/modules/users/*`: **`100%`** | `app/modules/health/router.py`: **`100%`**
+- **Independent Statement & Branch Coverage (`backend/scripts/check_coverage.py`):**
+  - **Statements:** **`2570/2622` (`98.02% >= 90.0%`)**
+  - **Branches:** **`371/412` (`90.05% >= 90.0%`)**
+  - `app/database/unit_of_work.py`: **`100%`** | `app/exceptions/domain.py`: **`100%`** | `app/middleware/*`: **`98%–100%`** | `app/modules/users/*`: **`100%`** | `app/modules/health/router.py`: **`100%`**
 
 ---
 
@@ -49,6 +49,9 @@ Runs completely offline with zero PostgreSQL server, HTTP server, or SMTP server
 2. **Untranslated Deadlock / Lock-Timeout SQLSTATEs & In-Block UoW Exceptions (`40P01`, `40001`, `55P03`):**
    - **Symptom:** PostgreSQL `OperationalError` / `IntegrityError` raised inside `with SqlAlchemyUnitOfWork(session):` (e.g., on `SELECT ... FOR UPDATE` or `uow.flush()`) bypassed `translate_database_error()`, and PostgreSQL lock/deadlock SQLSTATEs (`40P01`, `40001`, `55P03`) mapped generically as `DatabaseUnavailableError` (`503`) or surfaced as unhandled `500`s.
    - **Fix (`Red` [`bc4550f`] in `tests/unit/test_database_schema.py` → `Green` [`6a3c6e6`] in `app/database/unit_of_work.py`, `app/exceptions/domain.py`, `app/exceptions/handlers.py`):** Introduced `ConcurrencyConflictError` (`409 CONCURRENCY_CONFLICT`), mapped SQLSTATEs `40P01`/`40001`/`55P03` cleanly, and translated exceptions raised inside the `with` block after rollback — verified against real PostgreSQL `SET LOCAL lock_timeout = '100ms'` and AB/BA circular deadlocks in `tests/concurrency/test_postgres_concurrency.py`.
+3. **Chunked Request-Body Streaming Overflow Returned `400` Instead of `413` (`e239431`):**
+   - **Symptom:** A streaming request without `Content-Length` exceeding `REQUEST_MAX_JSON_BYTES` raised `_PayloadLimitExceeded(Exception)` inside FastAPI's `request.body()`, which FastAPI intercepted and converted into `HTTP 400 BAD_REQUEST`.
+   - **Fix:** Subclassed `StarletteHTTPException(status_code=413)` in `app/middleware/request_size.py` so FastAPI propagates it cleanly into centralized `FILE_TOO_LARGE` (`413`) error responses, plus whitespace-only QR input rejection in `app/infrastructure/qr/generator.py`.
 
 ---
 

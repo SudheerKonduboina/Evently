@@ -10,8 +10,8 @@
 
 | Browser Project | Command Executed | Passed | Failed | Skipped | Duration | Notes |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- |
-| **Desktop Chromium** (`chromium`) | `npx playwright test --project=chromium` | **5** | 0 | 0 | `39.2s` | Full customer, admin, media, QR, concurrency & fault-recovery acceptance |
-| **Mobile Chrome** (`mobile-chrome`, Pixel 5) | `npx playwright test --project=mobile-chrome --grep "Live Customer"` | **2** | 0 | 0 | `16.8s` | Responsive mobile guest/auth/search/booking/PDF/cancellation + WCAG scans |
+| **Desktop Chromium** (`chromium`) | `npx playwright test --project=chromium` | **5** | 0 | 0 | `33.0s` | Full customer, admin, media, QR, concurrency & fault-recovery acceptance |
+| **Mobile Chrome** (`mobile-chrome`, Pixel 5) | `npx playwright test --project=mobile-chrome --grep "Live Customer"` | **2** | 0 | 0 | `14.9s` | Responsive mobile guest/auth/search/booking/PDF/cancellation + WCAG scans |
 | **Desktop Firefox** (`firefox`) | — | 0 | 0 | 0 | — | **Not Executed** (`firefox` Playwright binary not installed locally) |
 | **Desktop WebKit** (`webkit`) | — | 0 | 0 | 0 | — | **Not Executed** (`webkit` Playwright binary not installed locally) |
 
