@@ -13,6 +13,8 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, text
+from sqlalchemy import event as sa_event
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
 from app.core.constants import UserRole
@@ -34,8 +36,10 @@ from app.exceptions.domain import (
 )
 from app.modules.auth.repository import SqlAlchemyRefreshSessionRepository
 from app.modules.auth.service import AuthService
+from app.modules.bookings.models import Booking
 from app.modules.bookings.repository import SqlAlchemyBookingRepository
 from app.modules.bookings.service import BookingService
+from app.modules.events.models import Event
 from app.modules.events.repository import SqlAlchemyEventRepository
 from app.modules.events.service import EventService
 from app.modules.media.repository import SqlAlchemyMediaRepository
@@ -650,5 +654,205 @@ def test_started_event_boundaries_and_sql_inventory_consistency_audit_in_postgre
                 )
             ).fetchall()
             assert audit_rows == []
+    finally:
+        engine.dispose()
+
+
+@requires_postgres
+@pytest.mark.integration
+def test_postgresql_schema_constraints_decimal_precision_fk_restrict_and_alembic_sync() -> None:
+    assert _LIVE_DB_URL is not None
+    alembic_cfg = Config("alembic.ini")
+    alembic_cfg.set_main_option("sqlalchemy.url", _LIVE_DB_URL)
+    command.check(alembic_cfg)
+
+    engine = create_engine(_LIVE_DB_URL, pool_pre_ping=True)
+    session_factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    settings = build_test_settings(database_url=_LIVE_DB_URL)
+    clock = UtcClock()
+
+    try:
+        with session_factory() as session:
+            # Fail-closed safety guard: ensure tests strictly target an isolated test database
+            db_name = str(session.execute(text("SELECT current_database()")).scalar_one())
+            assert "test" in db_name.lower() and db_name != "event_booking"
+
+            admin = User(
+                id=uuid4(),
+                name="Schema Admin",
+                email=f"schema-admin-{uuid4()}@example.com",
+                password_hash=Argon2PasswordHasher().hash("AdminStrongPass123!"),
+                role=UserRole.ADMIN.value,
+                is_active=True,
+                created_at=clock.now(),
+                updated_at=clock.now(),
+            )
+            with SqlAlchemyUnitOfWork(session):
+                session.add(admin)
+
+            event_svc = EventService(
+                unit_of_work_factory=lambda: SqlAlchemyUnitOfWork(session),
+                event_repository=SqlAlchemyEventRepository(session),
+                media_repository=SqlAlchemyMediaRepository(session),
+                clock=clock,
+                settings=settings,
+            )
+            booking_svc = BookingService(
+                unit_of_work_factory=lambda: SqlAlchemyUnitOfWork(session),
+                event_repository=SqlAlchemyEventRepository(session),
+                booking_repository=SqlAlchemyBookingRepository(session),
+                clock=clock,
+                settings=settings,
+            )
+
+            event = event_svc.create_event(
+                admin_id=admin.id,
+                event_code=f"DEC-{uuid4().hex[:8].upper()}",
+                name="Decimal Precision Event",
+                description=None,
+                venue="Precision Hall",
+                category="conference",
+                event_datetime=clock.now() + timedelta(days=5),
+                ticket_price=Decimal("1234.56"),
+                seats_available=10,
+                media_id=None,
+            )
+            booking = booking_svc.create_booking(user_id=admin.id, event_id=event.id, tickets=3)
+            assert booking.unit_price == Decimal("1234.56")
+            assert booking.total_price == Decimal("3703.68")
+
+            # Raw SQL bypassing services must still fail PostgreSQL CHECK & FK RESTRICT constraints
+            constraint_probes = [
+                (
+                    "UPDATE events SET seats_available = -1 WHERE id = :id",
+                    {"id": event.id},
+                ),
+                (
+                    "UPDATE events SET seats_available = total_capacity + 1 WHERE id = :id",
+                    {"id": event.id},
+                ),
+                (
+                    "UPDATE events SET ticket_price = -0.01 WHERE id = :id",
+                    {"id": event.id},
+                ),
+                (
+                    "UPDATE bookings SET tickets = 0 WHERE id = :id",
+                    {"id": booking.id},
+                ),
+                (
+                    "UPDATE bookings SET total_price = 1.00 WHERE id = :id",
+                    {"id": booking.id},
+                ),
+                (
+                    "UPDATE bookings SET status = 'cancelled', cancelled_at = NULL WHERE id = :id",
+                    {"id": booking.id},
+                ),
+                (
+                    "DELETE FROM events WHERE id = :id",
+                    {"id": event.id},
+                ),
+            ]
+            for sql, params in constraint_probes:
+                with pytest.raises(IntegrityError):
+                    session.execute(text(sql), params)
+                    session.flush()
+                session.rollback()
+
+            # Confirm none of the rejected probes mutated committed state
+            persisted = session.get(Event, event.id)
+            persisted_booking = session.get(Booking, booking.id)
+            assert persisted is not None and persisted.seats_available == 7
+            assert persisted_booking is not None and persisted_booking.total_price == Decimal(
+                "3703.68"
+            )
+    finally:
+        engine.dispose()
+
+
+@requires_postgres
+@pytest.mark.integration
+def test_booking_listing_avoids_n_plus_one_queries_in_postgres() -> None:
+    assert _LIVE_DB_URL is not None
+    engine = create_engine(_LIVE_DB_URL, pool_pre_ping=True)
+    session_factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    settings = build_test_settings(database_url=_LIVE_DB_URL)
+    clock = UtcClock()
+
+    try:
+        with session_factory() as session:
+            user = User(
+                id=uuid4(),
+                name="NPlusOne Customer",
+                email=f"nplusone-{uuid4()}@example.com",
+                password_hash=Argon2PasswordHasher().hash("StrongCustomerPass123!"),
+                role=UserRole.USER.value,
+                is_active=True,
+                created_at=clock.now(),
+                updated_at=clock.now(),
+            )
+            with SqlAlchemyUnitOfWork(session):
+                session.add(user)
+
+            ev_svc = EventService(
+                unit_of_work_factory=lambda: SqlAlchemyUnitOfWork(session),
+                event_repository=SqlAlchemyEventRepository(session),
+                media_repository=SqlAlchemyMediaRepository(session),
+                clock=clock,
+                settings=settings,
+            )
+            bk_svc = BookingService(
+                unit_of_work_factory=lambda: SqlAlchemyUnitOfWork(session),
+                event_repository=SqlAlchemyEventRepository(session),
+                booking_repository=SqlAlchemyBookingRepository(session),
+                clock=clock,
+                settings=settings,
+            )
+
+            for idx in range(6):
+                ev = ev_svc.create_event(
+                    admin_id=user.id,
+                    event_code=f"NP1-{idx}-{uuid4().hex[:6].upper()}",
+                    name=f"Batch Event {idx}",
+                    description=None,
+                    venue="Hall",
+                    category="workshop",
+                    event_datetime=clock.now() + timedelta(days=idx + 1),
+                    ticket_price=Decimal("100.00"),
+                    seats_available=5,
+                    media_id=None,
+                )
+                bk_svc.create_booking(user_id=user.id, event_id=ev.id, tickets=1)
+
+            user_id = user.id
+
+        with session_factory() as query_session:
+            executed_statements: list[str] = []
+
+            def _count_sql(
+                _conn: object,
+                _cursor: object,
+                statement: str,
+                _parameters: object,
+                _context: object,
+                _executemany: bool,
+            ) -> None:
+                executed_statements.append(statement)
+
+            sa_event.listen(engine, "before_cursor_execute", _count_sql)
+            try:
+                views, total = BookingService(
+                    unit_of_work_factory=lambda: SqlAlchemyUnitOfWork(query_session),
+                    event_repository=SqlAlchemyEventRepository(query_session),
+                    booking_repository=SqlAlchemyBookingRepository(query_session),
+                    clock=clock,
+                    settings=settings,
+                ).list_my_bookings(user_id=user_id, page=1, page_size=20)
+            finally:
+                sa_event.remove(engine, "before_cursor_execute", _count_sql)
+
+            assert total == 6
+            assert len(views) == 6
+            # O(1) bounded queries (count + bookings + single IN(...) events batch load)
+            assert len(executed_statements) <= 3
     finally:
         engine.dispose()
