@@ -1,8 +1,9 @@
 # Final QA, Coverage & Assessment Readiness Report (Part 6 — Section 10)
 
 **Date:** 2026-12-11  
-**Baseline Scope:** Complete Evently Full-Stack Event Ticket Booking System (`backend/`, `frontend/`, `docs/`, `alembic/`) running against local PostgreSQL `17.12`, FastAPI, and React 19 + Vite `6.4.6`.  
-**Classification:** **READY FOR CANDIDATE REVIEW & ASSESSMENT SUBMISSION** *(subject to candidate exporting AI conversation logs into `prompts/` and performing personal security/transaction code walkthroughs).*
+**Baseline Scope:** Complete Evently Full-Stack Event Ticket Booking System (`backend/`, `frontend/`, `docs/`, `alembic/`) running against local PostgreSQL `17.12`, FastAPI, and React 19 + Vite `6.4.6` (`Python 3.12.1`, `Node.js v20.11.0`, `Playwright 1.66.0`).  
+**Git History & Attribution Audit:** `81` total commits (`0` missing `Co-authored-by:` trailers); `0` stray `print(` in `backend/app` and `0` `console.log(` in production `frontend/src`.  
+**Classification:** **`CONDITIONALLY READY`** *(All mandatory requirements, security boundaries, and `>=90%` test gates verified; non-critical/optional mutation testing & Firefox/WebKit checks were not executed locally, and `prompts/` awaits candidate-exported session logs plus personal reflection before submission).*
 
 ---
 
@@ -62,3 +63,32 @@ Every quality gate below was executed directly after final edits with zero skipp
 | 10 | Mandatory & enhancement traceability reconciled (`FR-001..024`, `BR-001..016`, `ENH-001..012`) | **PASS** | [requirements-traceability.md](./requirements-traceability.md) |
 | 11 | Known limitations & unexecuted optional scopes honestly disclosed | **PASS** | [known-limitations.md](./known-limitations.md) |
 | 12 | `prompts/` logs populated & final candidate manual code review | **PENDING CANDIDATE ACTION** | [`prompts/README.md`](../../prompts/README.md) |
+
+---
+
+## 5. Final Quality Dashboard & Candidate Review Checklist
+
+```text
+PROJECT: EVENTLY
+Application revision:      4bd86fe (code) / main docs HEAD
+Verification date:         2026-12-11
+Mandatory functionality:   24/24 FR + 16/16 BR verified
+Backend tests:             124 passed, 0 failed, 0 skipped (live PostgreSQL 17.12)
+Frontend tests:            83 passed, 0 failed (12 files, Vitest + RTL + MSW)
+Browser E2E tests:         5/5 Desktop Chromium + 2/2 Mobile Chrome (Live Customer) passed
+Database / Concurrency:    8/8 integration + 8/8 concurrency passed; DB audits = 0 violations
+Security tests:            3/3 OWASP API/App security suites + Ruff S clean
+Backend coverage:          98.02% Statements (2570/2622) | 90.05% Branches (371/412)
+Frontend coverage:         97.66% Stmts | 90.09% Branches | 94.19% Funcs | 97.66% Lines
+Critical / High defects:   0 unresolved (DEF-001..003 closed; DEF-004 mobile scope disclosed)
+Mutation testing:          Not Executed (optional local runtime scope)
+Firefox / WebKit E2E:      Not Executed (Playwright binaries not installed locally)
+AI co-authorship:          81/81 commits carry Co-authored-by trailers
+Candidate prompts & notes: Pending candidate export to prompts/ and personal reflection
+Overall readiness:         CONDITIONALLY READY (pending candidate review & prompt export)
+```
+
+Before submitting, the candidate should personally inspect:
+- **Booking & Cancellation Integrity:** `backend/app/modules/bookings/service.py`, `backend/app/database/unit_of_work.py`, and `backend/tests/concurrency/test_postgres_concurrency.py`
+- **Authentication, Ownership & Security Boundaries:** `backend/app/modules/auth/service.py`, `backend/app/middleware/`, `frontend/src/stores/auth.store.ts`, and `backend/tests/security/test_owasp_security_controls.py`
+- **Documentation & Transparency:** Verify `README.md` setup steps cleanly from scratch, export redacted AI session histories into `prompts/`, and add personal reflection notes under `## My AI Usage`.
