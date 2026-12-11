@@ -28,7 +28,7 @@ export function ToastContainer() {
     <div
       aria-live="polite"
       aria-label="Notifications"
-      className="fixed right-4 bottom-4 z-50 flex w-full max-w-sm flex-col gap-2.5"
+      className="pointer-events-none fixed right-4 bottom-4 left-4 z-50 flex flex-col gap-2.5 sm:right-auto sm:w-full sm:max-w-sm"
     >
       {toasts.map((toast) => {
         const Icon = ICON_MAP[toast.kind];
@@ -36,7 +36,7 @@ export function ToastContainer() {
           <div
             key={toast.id}
             role={toast.kind === "error" ? "alert" : "status"}
-            className={`flex items-start gap-3 rounded-xl border p-4 shadow-lg ${STYLE_MAP[toast.kind]}`}
+            className={`pointer-events-auto flex items-start gap-3 rounded-xl border p-4 shadow-lg ${STYLE_MAP[toast.kind]}`}
           >
             <Icon className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
             <div className="min-w-0 flex-1 text-sm">
