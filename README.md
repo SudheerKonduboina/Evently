@@ -2,11 +2,11 @@
 
 A full-stack Event Ticket Booking System built with **FastAPI**, **SQLAlchemy 2.x**, **Alembic**, **PostgreSQL**, **React 19**, **TypeScript**, **Tailwind CSS v4**, and **Zustand**, following Clean Architecture, Test-Driven Development (`Red → Green → Refactor`), and strict security/transactional invariants.
 
-> **Current Status (Part 5 — Sections 1–4 Complete, Local Full-Stack Integration Ready):**
+> **Current Status (Part 5 — Sections 1–7 Complete, Ready for Final Assessment Review):**
 > - **Live Infrastructure:** Local PostgreSQL `17.12` (isolated `event_booking` dev & `event_booking_test` test DBs), FastAPI (`http://127.0.0.1:8000`), and React 19 + Vite (`http://localhost:5173`) running cleanly with Alembic `0001`–`0003` applied and demo seed/admin provisioned (`DEV_DB_AUDIT_VIOLATIONS=0` across live inventory).
-> - **Backend Quality Gate:** `85 passed, 0 failed, 0 skipped` (`pytest --cov=app --cov-branch --cov-fail-under=90`, **`92.52%`** combined coverage including 20-thread barrier concurrency, cancel-vs-book contention, started-event boundary, and PostgreSQL integration suites; `EXPLAIN ANALYZE` verified `ix_events_active_datetime` index scan at `0.037 ms`), `ruff check` & `ruff format --check` clean.
-> - **Frontend Quality Gate:** `12` test files (`57 / 57` Vitest/RTL/MSW tests passing, **`94.91%`** statements/lines, **`85.26%`** branches, **`92.52%`** functions), `0` TypeScript errors, `0` ESLint errors, Vite production build verified (`9.00s`).
-> - **Live Browser E2E (Playwright):** Desktop `chromium` (**`3 / 3 passed`**) and Pixel 5 `mobile-chrome` (**`2 / 2 passed`**) verified with `@axe-core/playwright` (`0` WCAG violations), URL-filter reload persistence, customer & admin workflows, sold-out add-seats recovery, multipart PNG upload/WebP rendering, `pypdf` PDF parsing, QR verification, role-injection rejection, and cross-account isolation.
+> - **Backend Quality Gate:** `89 passed, 0 failed, 0 skipped` (`pytest --cov=app --cov-branch --cov-fail-under=90`, **`92.33%`** combined coverage including 20-thread barrier concurrency, cancel-vs-book contention, started-event boundary, Unicode PDF/QR pixel parity, idempotent email dedupe, and PostgreSQL integration suites; `EXPLAIN ANALYZE` verified `ix_events_active_datetime` index scan at `0.037 ms`), `ruff check` & `ruff format --check` clean.
+> - **Frontend Quality Gate:** `12` test files (`62 / 62` Vitest/RTL/MSW tests passing, **`95.45%`** statements/lines, **`85.68%`** branches, **`92.85%`** functions), `0` TypeScript errors, `0` ESLint errors, Vite production build verified (`11.51s`).
+> - **Live Browser E2E & Accessibility (Playwright):** Desktop `chromium` (**`3 / 3 passed (49.7s)`**) and Pixel 5 `mobile-chrome` (**`2 / 2 passed (15.7s)`**) verified with `@axe-core/playwright` (`0` WCAG violations), URL-filter reload persistence, `320px–1920px` zero horizontal overflow, customer & admin workflows, sold-out add-seats recovery, multipart PNG upload/WebP rendering, `pypdf` PDF parsing, QR verification + `?token=` URL auto-verify, role-injection rejection, and cross-account isolation.
 
 ---
 
@@ -19,7 +19,8 @@ A full-stack Event Ticket Booking System built with **FastAPI**, **SQLAlchemy 2.
 - **Stage 6 — Backend Test & Handover Reports:**
   - [backend-test-report.md](docs/testing/backend-test-report.md)
   - [backend-handover.md](docs/architecture/backend-handover.md)
-- **Stage 7 & Part 5 — Frontend, Full-Stack Integration & Test Reports:**
+- **Stage 7 & Part 5 — Frontend, Full-Stack Integration, Traceability & Handover:**
+  - [requirements-traceability.md](docs/testing/requirements-traceability.md) (`FR-001..FR-024`, `BR-001..BR-016`, `ENH-001..ENH-012`)
   - [integration-architecture.md](docs/integration/integration-architecture.md)
   - [integration-test-report.md](docs/testing/integration-test-report.md)
   - [frontend-architecture.md](docs/architecture/frontend-architecture.md)
@@ -103,6 +104,27 @@ A full-stack Event Ticket Booking System built with **FastAPI**, **SQLAlchemy 2.
 
 ---
 
+## Live Application Screenshots
+
+Representative desktop and mobile captures from the running local full-stack application (`docs/screenshots/`):
+
+| Customer Discovery (1440px) | Administrator Dashboard (1440px) | Mobile Responsive (375px) |
+| --- | --- | --- |
+| ![Customer Discovery](docs/screenshots/customer-events.png) | ![Administrator Dashboard](docs/screenshots/admin-dashboard.png) | ![Mobile Discovery](docs/screenshots/mobile-events.png) |
+
+Additional verified captures: [Login](docs/screenshots/login.png) · [Booking Dialog](docs/screenshots/booking-dialog.png) · [My Bookings](docs/screenshots/my-bookings.png).
+
+---
+
+## Known Limitations & Operational Commands
+
+- **Orphan Media Cleanup CLI:** Preview unreferenced uploads (`>24h` grace period) with `python -m scripts.cleanup_orphan_media`, and execute deletion explicitly with `--apply`.
+- **Single-Booking QR Semantics:** Each confirmed booking generates one PDF ticket and one HMAC-SHA256 QR token for all reserved seats (`tickets` count). `/api/tickets/verify` verifies authenticity and live `confirmed` status in PostgreSQL; turnstile check-in / single-use redemption is out of scope.
+- **Email Delivery Guarantees:** Notifications dispatch post-commit via FastAPI `BackgroundTasks` (`console` / `smtp` / `fake`) — SMTP failures never roll back registrations or bookings, though in-process background tasks are best-effort.
+- **Browser Compatibility:** Automated Playwright verification ran against Chromium (Desktop + Pixel 5 emulation); Firefox/WebKit binaries are not installed in the local test environment.
+
+---
+
 ## Troubleshooting
 
 - **CORS error on `npm run preview` (`http://localhost:4173`):** Add `"http://localhost:4173"` to `CORS_ALLOWED_ORIGINS` in `backend/.env` and restart FastAPI.
@@ -116,5 +138,5 @@ A full-stack Event Ticket Booking System built with **FastAPI**, **SQLAlchemy 2.
 This repository was developed collaboratively with **Antigravity** (AI coding assistant):
 - **Backend & Architecture:** Clean Architecture layering, PostgreSQL schema/Alembic migrations, FastAPI routers, domain services, Pytest suite, and documentation were drafted with AI assistance and verified against executed `pytest`/`ruff` outputs.
 - **Frontend & Testing:** React 19/TypeScript architecture, 60-30-10 Tailwind v4 UI components, Zustand memory-only JWT auth + refresh synchronization, URL-synced event search, booking confirmation/cancellation, PDF ticket downloads, admin event/media/QR verification console, and the 53-test Vitest + RTL + MSW suite were built incrementally under `Red → Green → Refactor` commits and reviewed directly against executed `tsc`, `eslint`, `vitest --coverage`, `vite build`, and `vite preview` runs.
-- **Full-Stack Integration & Debugging:** Live PostgreSQL constraint/locking verification (`refresh_sessions` FK rotation, `SELECT ... FOR UPDATE`, 20-thread booking storm & cancel-vs-book contention, wildcard `ILIKE` escaping, IST calendar-date & `FakeClock` start boundaries, dual `add-seats` & delete-vs-book concurrency, zero SQL inventory audit mismatches), `PillowImageProcessor` malformed-PNG handling, `apiClient` origin-restricted Bearer attachment & single-flight refresh, `BookEventDialog` network-ambiguity `Idempotency-Key` recovery, `EventsDiscoveryPage` `pendingParamsRef` query accumulation, `EventDetailsPage` & `ToastContainer` UI fixes, dual-context customer/admin/search/sold-out-recovery Playwright suites (`3/3` Chromium, `2/2` Pixel 5 Mobile), and `85/85` backend + `57/57` frontend tests executed under genuine `Red → Green → Refactor` TDD.
+- **Full-Stack Integration, Resilience & Verification:** Live PostgreSQL constraint/locking verification (`refresh_sessions` FK rotation, `SELECT ... FOR UPDATE`, 20-thread booking storm & cancel-vs-book contention, wildcard `ILIKE` escaping, IST calendar-date & `FakeClock` start boundaries, dual `add-seats` & delete-vs-book concurrency, `DEV_DB_AUDIT_VIOLATIONS=0`), `PillowImageProcessor` EXIF/CRC handling, ReportLab Unicode `₹` TTF rendering, canonical `/admin/verify?token=` QR auto-verification & Clear reset, idempotent booking email deduplication, `apiClient` origin-restricted Bearer attachment & single-flight refresh, `normalizeApiErrorAsync` JSON Blob error decoding, `BookEventDialog` network-ambiguity `Idempotency-Key` recovery, `EventsDiscoveryPage` `pendingParamsRef` query accumulation, `EventDetailsPage` A→B navigation race & delayed PDF download logout guards, `OfflineBanner`, `AppErrorBoundary` Try Again recovery, live Playwright desktop/mobile E2E suites (`3/3` Chromium, `2/2` Pixel 5 Mobile), requirements traceability matrix, and `89/89` backend + `62/62` frontend tests executed under genuine `Red → Green → Refactor` TDD.
 - **Human Review & Prompt Logs:** Passwords, secrets, JWT/QR signing keys, and credential files are excluded from Git and test reports; AI-assisted commits carry `Co-authored-by: Antigravity <AI@users.noreply.github.com>` trailers; session transcripts belong in [`prompts/`](prompts/README.md).

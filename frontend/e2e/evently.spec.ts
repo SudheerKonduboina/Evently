@@ -190,6 +190,17 @@ test.describe("Part 5 Section 1 — Live Customer Full-Stack Integration", () =>
     await openMobileNavIfPresent();
     await page.getByRole("link", { name: /My Bookings/i }).first().click();
     await expect(page).toHaveURL(/\/bookings$/);
+
+    // Responsive check + verify JWT is never stored in Web Storage
+    const storageCheck = await page.evaluate(() => ({
+      noLocal: window.localStorage.length === 0,
+      noSession: window.sessionStorage.length === 0,
+      fitsViewport: document.documentElement.scrollWidth <= window.innerWidth + 1,
+    }));
+    expect(storageCheck.noLocal).toBe(true);
+    expect(storageCheck.noSession).toBe(true);
+    expect(storageCheck.fitsViewport).toBe(true);
+
     await page.getByRole("button", { name: /Cancel booking/i }).first().click();
     await page.getByRole("button", { name: /Confirm cancellation/i }).click();
 
@@ -382,6 +393,12 @@ test.describe("Part 5 Sections 1–2 — Live Admin, Media, Inventory, QR & Auth
 
       await adminPage.getByLabel(/QR ticket token/i).fill(qrToken);
       await adminPage.getByRole("button", { name: /Verify ticket/i }).click();
+      await expect(adminPage.getByText("Valid ticket")).toBeVisible();
+      await expect(adminPage.getByText(bookingRef)).toBeVisible();
+
+      // Clear result and verify direct ?token= deep link from scanned QR code URL
+      await adminPage.getByRole("button", { name: /Clear/i }).click();
+      await adminPage.goto(`/admin/verify?token=${encodeURIComponent(qrToken)}`);
       await expect(adminPage.getByText("Valid ticket")).toBeVisible();
       await expect(adminPage.getByText(bookingRef)).toBeVisible();
 

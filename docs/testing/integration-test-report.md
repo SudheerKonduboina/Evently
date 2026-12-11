@@ -1,8 +1,8 @@
-# Full-Stack Integration Test Report (Part 5, Sections 1–4)
+# Full-Stack Integration Test Report (Part 5, Sections 1–7)
 
 **Execution Date:** 2026-12-11  
-**Code Baseline Tested Against:** `438c2d9` (`9c491ce` frontend fix + `438c2d9` backend PostgreSQL concurrency/boundary tests)  
-**Classification:** **Integration Ready (Local Full-Stack)**
+**Code Baseline Tested Against:** `0b7c626` (`fcb5720` backend supporting fixes + `0b7c626` frontend resilience & supporting UI fixes + live Playwright & DB verification)  
+**Classification:** **READY FOR FINAL ASSESSMENT REVIEW** *(Local Full-Stack)*
 
 ---
 
@@ -23,10 +23,11 @@
 - **Lint (`ruff check .`):** Passed (`All checks passed!`)
 - **Formatting (`ruff format --check .`):** Passed (`128 files already formatted`)
 - **Database Check (`python -m scripts.check_database`):** `Database check OK: PostgreSQL is reachable.`
+- **Orphan Media CLI (`python -m scripts.cleanup_orphan_media`):** `[DRY-RUN] Inspected=12, DeletedFiles=0, SkippedRecent=12`
 - **Full Pytest Suite with Live PostgreSQL (`pytest --cov=app --cov-branch --cov-fail-under=90 -v`):**
-  - **Collected / Executed:** `85` tests (`6` live PostgreSQL integration tests, `5` barrier-synchronized PostgreSQL concurrency tests, `21` FastAPI API/middleware tests, `53` unit tests)
-  - **Passed:** `85` | **Failed:** `0` | **Skipped:** `0`
-  - **Combined Statement + Branch Coverage:** **`92.52%`** (`2566` statements / `133` missed; `390` branches / `76` partial; `app/modules/bookings/service.py` at **`91%`**, `app/modules/events/repository.py` at **`96%`**)
+  - **Collected / Executed:** `89` tests (`6` live PostgreSQL integration tests, `5` barrier-synchronized PostgreSQL concurrency tests, `22` FastAPI API/middleware tests, `56` unit tests)
+  - **Passed:** `89` | **Failed:** `0` | **Skipped:** `0` (`43.42s`)
+  - **Combined Statement + Branch Coverage:** **`92.33%`** (`2600` statements / `139` missed; `400` branches / `79` partial; `app/modules/bookings/service.py` at **`91%`**, `app/modules/events/repository.py` at **`96%`**, `app/modules/tickets/service.py` at **`93%`**)
   - **Live Development Database Inventory Consistency Audit (`event_booking`):** `DEV_DB_AUDIT_VIOLATIONS=0` (`events.total_capacity == events.seats_available + SUM(confirmed bookings.tickets)` verified across all seeded/live events)
   - **PostgreSQL Query Plan Diagnostic (`EXPLAIN (ANALYZE, BUFFERS)` on live `events` table):**
     - `Index Scan using ix_events_active_datetime on events (cost=0.14..8.16 rows=1 width=342) (actual time=0.013..0.014 rows=5 loops=1)`
@@ -49,12 +50,12 @@
 - **ESLint (`npm run lint`):** Passed (`0` errors, `0` warnings)
 - **Vitest + React Testing Library + MSW (`npm run test:coverage`):**
   - **Test Files:** `12 passed (12)`
-  - **Tests:** `57 passed (57)` | **Failed:** `0` | **Skipped:** `0`
-  - **Coverage (`v8`):** **`94.91%`** statements, **`85.26%`** branches, **`92.52%`** functions, **`94.91%`** lines
-- **Production Build (`npm run build`):** `tsc -b && vite build` succeeded cleanly (`✓ built in 9.00s`)
+  - **Tests:** `62 passed (62)` | **Failed:** `0` | **Skipped:** `0`
+  - **Coverage (`v8`):** **`95.45%`** statements, **`85.68%`** branches, **`92.85%`** functions, **`95.45%`** lines
+- **Production Build (`npm run build`):** `tsc -b && vite build` succeeded cleanly (`✓ built in 11.51s`)
 
 ### Live End-to-End Playwright Suites (`frontend/e2e/evently.spec.ts` against running PostgreSQL + FastAPI + Vite)
-- **Desktop Chromium (`npx playwright test --project=chromium`):** **`3 passed (46.5s)`**
+- **Desktop Chromium (`npx playwright test --project=chromium`):** **`3 passed (49.7s)`**
   1. Guest redirect to `/login` + `@axe-core/playwright` WCAG 2.2 AA scan (`0` violations)
   2. Customer lifecycle: register → login → upcoming events → combined URL search filters (`name`, `venue`, `category`, `min_price`, `max_price`, sort) + reload persistence → atomic booking → binary `.pdf` download → `/bookings` verification → `/admin` `403` Forbidden guard → cancellation & seat restoration → sign out & post-logout protected-route redirect (`/login?returnTo=%2Fbookings`)
   3. Dual-context Admin, Media, QR, Inventory Recovery & Security Isolation lifecycle:
@@ -68,7 +69,16 @@
      - Registration role-injection rejection (`POST /api/auth/register` with `role: "admin"` → `422`)
      - Customer B isolation: empty `/bookings`, `/bookings/{otherId}` unavailable UI, direct API `POST /cancel` → `404`, `GET /ticket` → `404`, `POST /events` → `403`
      - Sold-out recovery: `2`-seat event booked to `0/2` (`Booking unavailable` / `Sold out` disabled) → admin adds `3` seats → customer re-books `1` ticket (`2/5`) → clean cancellations and soft-delete teardown
-- **Mobile Chrome (`npx playwright test --project=mobile-chrome --grep "Live Customer"`, Pixel 5 viewport):** **`2 passed (21.1s)`**
+- **Mobile Chrome (`npx playwright test --project=mobile-chrome --grep "Live Customer"`, Pixel 5 viewport):** **`2 passed (15.7s)`**
+- **Cross-Browser Note:** Desktop **Firefox** and **WebKit** Playwright binaries are not installed in this local environment (`NOT EXECUTED`).
+- **Responsive Viewport Matrix (`capture_evidence.mjs` across live `/events`):** Zero horizontal overflow (`scrollWidth <= innerWidth + 1`) confirmed at `320px`, `375px`, `768px`, `1024px`, `1440px`, and `1920px`.
+
+### Measured Local Performance & Dependency Audit
+- **Measured Live API Baseline (Windows local PostgreSQL 17.12 + FastAPI Uvicorn, 5 seeded events):**
+  - `GET /api/events`: **`24.13 ms`**
+  - `GET /api/bookings/{id}/ticket` (on-demand ReportLab A4 PDF + QR generation with Unicode TTF font): **`227.24 ms`** (**`55,359 bytes`**)
+  - `POST /api/tickets/verify`: **`21.59 ms`**
+- **Frontend Dependency Audit (`npm audit --audit-level=moderate`):** `8` total advisories (`vitest`/`@vitest/mocker`/`glob`/`minimatch`/`tinypool` dev-only, plus runtime `zod <4.6.6` high); fixes require breaking major upgrades (`vitest@5.1.2`, `zod@4.6.7`) and remain deferred without forcing incompatible upgrades.
 
 ---
 
@@ -85,3 +95,5 @@
 | Non-dismissing bottom-right toasts blocking form/modal actions on desktop & mobile | Fixed `bottom-4 right-4` container without auto-dismiss overlapped right-hand submit/download controls and stacked on mobile | Non-blocking `pointer-events-none` wrapper, responsive top-mobile/bottom-left-desktop placement, auto-dismiss (`21aa778`, `23f27ff`) |
 | `BookEventDialog` rotated `Idempotency-Key` on network timeout / `5xx` ambiguity | Regenerating `idempotencyKey` on every retry risked duplicate bookings after uncertain transport failures | Preserved `idempotencyKey` across `status === 0` or `status >= 500` retries, rotated only on `4xx` / quantity change, added `Open My Bookings` recovery guidance (`27b2ceb`, `ed8972b`) |
 | `EventsDiscoveryPage` dropped concurrent URL query updates in same render tick | React Router `setSearchParams((prev) => ...)` read the pre-commit closure `searchParams`, causing rapid filter updates (`Category` + `Min price`) to overwrite each other | Serialized query mutations via `pendingParamsRef` + `commitSearchParams` helper (`da08e30`, `9c491ce`) |
+| PDF `Helvetica` dropped `₹` glyphs; QR code used `/admin/tickets/verify`; idempotent retries re-queued emails | Type1 Helvetica lacks `U+20B9`; frontend route is `/admin/verify`; `bookings/router.py` scheduled notification even on idempotent replay | Unicode TTF registration in `reportlab_renderer.py`, canonical `/admin/verify?token=` + URL extractor in `tickets/service.py`, `create_booking_with_status()` dedupe (`8cefa75`, `fcb5720`) |
+| `downloadBookingTicketPdf` failed silently on 409 JSON `Blob` and ignored logout abort; `EventDetailsPage` A→B navigation race | Synchronous `normalizeApiError` skipped `Blob`/`ArrayBuffer`; `EventDetailsPage` lacked `AbortController`/`requestSeq`; `AdminVerifyTicketPage` lacked `?token=` / `Clear`; missing `OfflineBanner` & `Try Again` | `normalizeApiErrorAsync`, `sessionEpoch` abort, `?token=` auto-verify + `Clear`, `AbortController` + seq check, `OfflineBanner`, `Try Again` boundary recovery (`e24b6b4`, `0b7c626`) |
