@@ -15,6 +15,17 @@ const AUTH_EXEMPT_PATHS = new Set([
   "/auth/logout",
 ]);
 
+function isApprovedBackendUrl(url: string | undefined): boolean {
+  if (!url || (!/^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(url) && !url.startsWith("//"))) {
+    return true;
+  }
+  try {
+    return new URL(url, envConfig.apiOrigin).origin === envConfig.apiOrigin;
+  } catch {
+    return false;
+  }
+}
+
 export const apiClient = axios.create({
   baseURL: envConfig.apiBaseUrl,
   timeout: 10_000,
@@ -25,6 +36,9 @@ export const apiClient = axios.create({
 });
 
 apiClient.interceptors.request.use((config) => {
+  if (!isApprovedBackendUrl(config.url)) {
+    return config;
+  }
   const token = useAuthStore.getState().accessToken;
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
@@ -44,7 +58,13 @@ apiClient.interceptors.response.use(
     const requestUrl = config?.url ?? "";
     const isAuthExempt = AUTH_EXEMPT_PATHS.has(requestUrl);
 
-    if (status === 401 && config && !config._retriedAfterRefresh && !isAuthExempt) {
+    if (
+      status === 401 &&
+      config &&
+      !config._retriedAfterRefresh &&
+      !isAuthExempt &&
+      isApprovedBackendUrl(requestUrl)
+    ) {
       config._retriedAfterRefresh = true;
       const refreshedToken = await useAuthStore.getState().refreshAccessToken();
       if (refreshedToken) {
