@@ -2,9 +2,11 @@
 
 A full-stack Event Ticket Booking System built with **FastAPI**, **SQLAlchemy 2.x**, **Alembic**, **PostgreSQL**, **React 19**, **TypeScript**, **Tailwind CSS v4**, and **Zustand**, following Clean Architecture, Test-Driven Development (`Red → Green → Refactor`), and strict security/transactional invariants.
 
-> **Current Status:**
-> - **Backend (Stage 6):** Complete — `74 passed, 2 skipped` (`pytest`, `88%` combined branch coverage, `ruff` clean); 2 live PostgreSQL integration/concurrency tests await local PostgreSQL.
-> - **Frontend (Stage 7):** Complete (`Conditionally Ready` pending live PostgreSQL + FastAPI startup for Playwright E2E) — `12` test files (`53 / 53` Vitest/RTL/MSW tests passing), `95.07%` statements/lines, `85.20%` branches, `91.54%` functions, `0` TypeScript errors, `0` ESLint warnings, Vite production build & preview verified.
+> **Current Status (Part 5 — Sections 1 & 2 Complete, Local Full-Stack Integration Ready):**
+> - **Live Infrastructure:** Local PostgreSQL `17.12` (isolated `event_booking` dev & `event_booking_test` test DBs), FastAPI (`http://127.0.0.1:8000`), and React 19 + Vite (`http://localhost:5173`) running cleanly with Alembic `0001`–`0003` applied and demo seed/admin provisioned.
+> - **Backend Quality Gate:** `81 passed, 0 failed, 0 skipped` (`pytest --cov=app --cov-branch --cov-fail-under=90`, **`92.25%`** combined coverage including PostgreSQL integration & concurrency suites), `ruff check` & `ruff format --check` clean.
+> - **Frontend Quality Gate:** `12` test files (`55 / 55` Vitest/RTL/MSW tests passing, **`95.00%`** statements/lines, **`85.21%`** branches, **`92.09%`** functions), `0` TypeScript errors, `0` ESLint errors, Vite production build verified (`5.54s`).
+> - **Live Browser E2E (Playwright):** Desktop `chromium` (**`3 / 3 passed`**) and Pixel 5 `mobile-chrome` (**`2 / 2 passed`**) verified with `@axe-core/playwright` (`0` WCAG violations), customer & admin workflows, multipart PNG upload/WebP rendering, `pypdf` PDF parsing, QR verification, role-injection rejection, and cross-account isolation.
 
 ---
 
@@ -17,7 +19,9 @@ A full-stack Event Ticket Booking System built with **FastAPI**, **SQLAlchemy 2.
 - **Stage 6 — Backend Test & Handover Reports:**
   - [backend-test-report.md](docs/testing/backend-test-report.md)
   - [backend-handover.md](docs/architecture/backend-handover.md)
-- **Stage 7 — Frontend Architecture, Test Report & Known Limitations:**
+- **Stage 7 & Part 5 — Frontend, Full-Stack Integration & Test Reports:**
+  - [integration-architecture.md](docs/integration/integration-architecture.md)
+  - [integration-test-report.md](docs/testing/integration-test-report.md)
   - [frontend-architecture.md](docs/architecture/frontend-architecture.md)
   - [frontend-test-report.md](docs/testing/frontend-test-report.md)
   - [known-limitations.md](docs/testing/known-limitations.md)
@@ -112,4 +116,5 @@ A full-stack Event Ticket Booking System built with **FastAPI**, **SQLAlchemy 2.
 This repository was developed collaboratively with **Antigravity** (AI coding assistant):
 - **Backend & Architecture:** Clean Architecture layering, PostgreSQL schema/Alembic migrations, FastAPI routers, domain services, Pytest suite, and documentation were drafted with AI assistance and verified against executed `pytest`/`ruff` outputs.
 - **Frontend & Testing:** React 19/TypeScript architecture, 60-30-10 Tailwind v4 UI components, Zustand memory-only JWT auth + refresh synchronization, URL-synced event search, booking confirmation/cancellation, PDF ticket downloads, admin event/media/QR verification console, and the 53-test Vitest + RTL + MSW suite were built incrementally under `Red → Green → Refactor` commits and reviewed directly against executed `tsc`, `eslint`, `vitest --coverage`, `vite build`, and `vite preview` runs.
-- **Attribution & Prompt Logs:** AI-assisted commits carry `Co-authored-by: Antigravity <AI@users.noreply.github.com>` trailers; session transcripts belong in [`prompts/`](prompts/README.md).
+- **Full-Stack Integration & Debugging:** Live PostgreSQL constraint/locking verification (`refresh_sessions` FK rotation, `SELECT ... FOR UPDATE`), `PillowImageProcessor` malformed-PNG handling, `apiClient` origin-restricted Bearer attachment & single-flight refresh, `EventDetailsPage` & `ToastContainer` UI race fixes, dual-context customer/admin/security Playwright suites (`3/3` Chromium, `2/2` Pixel 5 Mobile), and `81/81` backend + `55/55` frontend tests executed under genuine `Red → Green → Refactor` TDD.
+- **Human Review & Prompt Logs:** Passwords, secrets, JWT/QR signing keys, and credential files are excluded from Git and test reports; AI-assisted commits carry `Co-authored-by: Antigravity <AI@users.noreply.github.com>` trailers; session transcripts belong in [`prompts/`](prompts/README.md).
