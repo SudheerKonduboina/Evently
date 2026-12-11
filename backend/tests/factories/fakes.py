@@ -158,6 +158,9 @@ class FakeEventRepository:
             return None
         return event
 
+    def get_by_ids(self, event_ids: list[UUID]) -> dict[UUID, Event]:
+        return {eid: self.events_by_id[eid] for eid in event_ids if eid in self.events_by_id}
+
     def get_for_update(self, event_id: UUID) -> Event | None:
         return self.get_by_id(event_id, include_deleted=False)
 

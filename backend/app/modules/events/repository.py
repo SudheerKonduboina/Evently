@@ -39,6 +39,13 @@ class SqlAlchemyEventRepository:
             statement = statement.where(Event.deleted_at.is_(None))
         return self._session.execute(statement).scalar_one_or_none()
 
+    def get_by_ids(self, event_ids: list[UUID]) -> dict[UUID, Event]:
+        if not event_ids:
+            return {}
+        statement = select(Event).where(Event.id.in_(event_ids))
+        events = self._session.execute(statement).scalars().all()
+        return {event.id: event for event in events}
+
     def get_for_update(self, event_id: UUID) -> Event | None:
         statement = (
             select(Event).where(Event.id == event_id, Event.deleted_at.is_(None)).with_for_update()
