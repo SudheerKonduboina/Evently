@@ -17,15 +17,19 @@ from sqlalchemy.orm import sessionmaker
 from app.core.constants import UserRole
 from app.core.request_context import UtcClock
 from app.core.security.password_hasher import Argon2PasswordHasher
+from app.core.security.token_provider import JwtTokenProvider
 from app.database.engine import check_database_connectivity
 from app.database.unit_of_work import SqlAlchemyUnitOfWork
 from app.exceptions.domain import DuplicateEventCodeError, InsufficientSeatsError
+from app.modules.auth.repository import SqlAlchemyRefreshSessionRepository
+from app.modules.auth.service import AuthService
 from app.modules.bookings.repository import SqlAlchemyBookingRepository
 from app.modules.bookings.service import BookingService
 from app.modules.events.repository import SqlAlchemyEventRepository
 from app.modules.events.service import EventService
 from app.modules.media.repository import SqlAlchemyMediaRepository
 from app.modules.users.models import User
+from app.modules.users.repository import SqlAlchemyUserRepository
 from tests.factories.fakes import build_test_settings
 
 
@@ -131,5 +135,47 @@ def test_alembic_migrations_and_postgresql_constraints_and_rollback() -> None:
             persisted = SqlAlchemyEventRepository(verify_session).get_by_id(event_id)
             assert persisted is not None
             assert persisted.seats_available == 4
+    finally:
+        engine.dispose()
+
+
+@requires_postgres
+@pytest.mark.integration
+def test_refresh_token_rotation_persists_linked_replacement_in_postgres() -> None:
+    assert _LIVE_DB_URL is not None
+    engine = create_engine(_LIVE_DB_URL, pool_pre_ping=True)
+    session_factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    settings = build_test_settings(database_url=_LIVE_DB_URL)
+    clock = UtcClock()
+    tokens = JwtTokenProvider(settings=settings, clock=clock)
+    hasher = Argon2PasswordHasher()
+
+    try:
+        with session_factory() as session:
+            auth_svc = AuthService(
+                unit_of_work_factory=lambda: SqlAlchemyUnitOfWork(session),
+                user_repository=SqlAlchemyUserRepository(session),
+                session_repository=SqlAlchemyRefreshSessionRepository(session),
+                password_hasher=hasher,
+                token_provider=tokens,
+                clock=clock,
+                settings=settings,
+            )
+            email = f"pg-refresh-{uuid4()}@example.com"
+            auth_svc.register(name="Refresh Tester", email=email, password="StrongPassword123!")
+            initial = auth_svc.login(email=email, password="StrongPassword123!")
+            rotated = auth_svc.refresh(initial.refresh_token)
+
+            assert rotated.access_token
+            assert rotated.refresh_token != initial.refresh_token
+
+        with session_factory() as verify_session:
+            repo = SqlAlchemyRefreshSessionRepository(verify_session)
+            old_row = repo.get_by_token_hash(tokens.hash_refresh_token(initial.refresh_token))
+            new_row = repo.get_by_token_hash(tokens.hash_refresh_token(rotated.refresh_token))
+            assert old_row is not None
+            assert new_row is not None
+            assert old_row.revoked_at is not None
+            assert old_row.replaced_by_id == new_row.id
     finally:
         engine.dispose()
