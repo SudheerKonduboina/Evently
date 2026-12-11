@@ -7,7 +7,12 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { EventDetailsPage } from "../pages/EventDetailsPage";
 import { EventsDiscoveryPage } from "../pages/EventsDiscoveryPage";
 import { useAuthStore } from "../../../stores/auth.store";
-import { mockEventsList, mockUserCustomer, TEST_API_BASE } from "../../../test/mocks/handlers";
+import {
+  mockBookingsList,
+  mockEventsList,
+  mockUserCustomer,
+  TEST_API_BASE,
+} from "../../../test/mocks/handlers";
 import { server } from "../../../test/mocks/server";
 
 describe("Events discovery, search filters, and details", () => {
@@ -128,6 +133,56 @@ describe("Events discovery, search filters, and details", () => {
     await userEvent.setup().click(screen.getByRole("button", { name: /Book tickets/i }));
     expect(await screen.findByRole("dialog", { name: /Book tickets/i })).toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole("button", { name: /^Cancel$/i }));
+  });
+
+  it("keeps Booking Confirmed dialog open while refreshing EventDetailsPage inventory after booking", async () => {
+    const user = userEvent.setup();
+    let fetchCount = 0;
+
+    server.use(
+      http.get(`${TEST_API_BASE}/events/${mockEventsList[0]!.id}`, async () => {
+        fetchCount += 1;
+        if (fetchCount > 1) {
+          await new Promise((resolve) => setTimeout(resolve, 40));
+        }
+        return HttpResponse.json({
+          success: true,
+          message: null,
+          data: {
+            ...mockEventsList[0]!,
+            seats_available: fetchCount === 1 ? 48 : 46,
+          },
+          meta: null,
+        });
+      }),
+      http.post(`${TEST_API_BASE}/events/${mockEventsList[0]!.id}/book`, () => {
+        return HttpResponse.json(
+          {
+            success: true,
+            message: "Booking confirmed successfully.",
+            data: { ...mockBookingsList[0]!, tickets: 2, total_price: "3000.00" },
+            meta: null,
+          },
+          { status: 201 },
+        );
+      }),
+    );
+
+    render(
+      <MemoryRouter initialEntries={[`/events/${mockEventsList[0]!.id}`]}>
+        <Routes>
+          <Route path="/events/:eventId" element={<EventDetailsPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("48 / 200")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Book tickets/i }));
+    const dialog = screen.getByRole("dialog");
+    await user.click(dialog.querySelector('button[type="submit"]')!);
+
+    expect(await screen.findByText("46 / 200")).toBeInTheDocument();
+    expect(screen.getByText("Reservation completed")).toBeInTheDocument();
   });
 
   it("supports category chips, venue/price/sort filters, pagination, and error retry", async () => {
