@@ -23,6 +23,14 @@ class RegisterRequest(BaseModel):
             raise ValueError("Name must not be empty.")
         return trimmed
 
+    @field_validator("password")
+    @classmethod
+    def validate_non_blank_password(cls, value: str) -> str:
+        # Reject all-whitespace secrets while preserving spaces inside valid passphrases.
+        if not value.strip():
+            raise ValueError("Password must not be entirely whitespace.")
+        return value
+
 
 class LoginRequest(BaseModel):
     """Customer or administrator credential login payload."""

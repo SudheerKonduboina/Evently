@@ -16,7 +16,8 @@ export const registerSchema = z
     password: z
       .string()
       .min(15, "Password must be at least 15 characters long.")
-      .max(128, "Password must be 128 characters or fewer."),
+      .max(128, "Password must be 128 characters or fewer.")
+      .refine((value) => value.trim().length > 0, "Password cannot be only whitespace."),
     confirmPassword: z.string().min(1, "Please confirm your password."),
   })
   .refine((data) => data.password === data.confirmPassword, {
