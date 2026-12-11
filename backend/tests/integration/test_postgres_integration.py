@@ -108,6 +108,7 @@ def test_alembic_migrations_and_postgresql_constraints_and_rollback() -> None:
                 seats_available=4,
                 media_id=None,
             )
+            event_id = event.id
 
             with pytest.raises(DuplicateEventCodeError):
                 event_svc.create_event(
@@ -124,10 +125,10 @@ def test_alembic_migrations_and_postgresql_constraints_and_rollback() -> None:
                 )
 
             with pytest.raises(InsufficientSeatsError):
-                booking_svc.create_booking(user_id=admin.id, event_id=event.id, tickets=10)
+                booking_svc.create_booking(user_id=admin.id, event_id=event_id, tickets=10)
 
         with session_factory() as verify_session:
-            persisted = SqlAlchemyEventRepository(verify_session).get_by_id(event.id)
+            persisted = SqlAlchemyEventRepository(verify_session).get_by_id(event_id)
             assert persisted is not None
             assert persisted.seats_available == 4
     finally:

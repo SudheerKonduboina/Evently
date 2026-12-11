@@ -30,7 +30,12 @@ class SqlAlchemyBookingRepository:
         return self._session.execute(statement).scalar_one_or_none()
 
     def get_for_update(self, booking_id: UUID) -> Booking | None:
-        statement = select(Booking).where(Booking.id == booking_id).with_for_update()
+        statement = (
+            select(Booking)
+            .where(Booking.id == booking_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
         return self._session.execute(statement).scalar_one_or_none()
 
     def list_owner_bookings(

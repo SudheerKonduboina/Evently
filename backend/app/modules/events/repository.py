@@ -48,7 +48,10 @@ class SqlAlchemyEventRepository:
 
     def get_for_update(self, event_id: UUID) -> Event | None:
         statement = (
-            select(Event).where(Event.id == event_id, Event.deleted_at.is_(None)).with_for_update()
+            select(Event)
+            .where(Event.id == event_id, Event.deleted_at.is_(None))
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
         return self._session.execute(statement).scalar_one_or_none()
 
