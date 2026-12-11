@@ -1,16 +1,16 @@
 """Centralized domain enumerations and application-wide constants."""
 
-from enum import Enum
+from enum import StrEnum
 
 
-class UserRole(str, Enum):
+class UserRole(StrEnum):
     """Authoritative role values enforced in database and authorization checks."""
 
     USER = "user"
     ADMIN = "admin"
 
 
-class EventCategory(str, Enum):
+class EventCategory(StrEnum):
     """Approved event categories synchronized between backend and frontend."""
 
     CONCERT = "concert"
@@ -26,14 +26,14 @@ class EventCategory(str, Enum):
     OTHER = "other"
 
 
-class BookingStatus(str, Enum):
+class BookingStatus(StrEnum):
     """Authoritative booking lifecycle statuses."""
 
     CONFIRMED = "confirmed"
     CANCELLED = "cancelled"
 
 
-class SortDirection(str, Enum):
+class SortDirection(StrEnum):
     """Approved sorting directions for paginated queries."""
 
     ASC = "asc"

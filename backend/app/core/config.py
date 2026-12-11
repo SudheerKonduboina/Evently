@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import EmailStr, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-_PLACEHOLDER_TOKEN = "CHANGE_ME"
+_PLACEHOLDER_TOKEN = "CHANGE_ME"  # noqa: S105
 _MIN_SECRET_LENGTH = 32
 _LOCAL_SMTP_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
