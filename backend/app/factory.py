@@ -18,6 +18,8 @@ from app.middleware.request_context import RequestContextMiddleware
 from app.middleware.request_size import RequestSizeLimitMiddleware
 from app.middleware.security_headers import SecurityHeadersMiddleware
 from app.modules.auth.router import router as auth_router
+from app.modules.events.router import admin_router as admin_events_router
+from app.modules.events.router import router as events_router
 from app.modules.health.router import router as health_router
 
 logger = logging.getLogger("app.lifecycle")
@@ -26,6 +28,8 @@ logger = logging.getLogger("app.lifecycle")
 def _register_routers(app: FastAPI) -> None:
     api_router = APIRouter(prefix="/api")
     api_router.include_router(auth_router)
+    api_router.include_router(events_router)
+    api_router.include_router(admin_events_router)
     api_router.include_router(health_router)
     app.include_router(api_router)
 
