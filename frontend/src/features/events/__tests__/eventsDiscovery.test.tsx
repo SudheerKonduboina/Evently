@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -288,5 +288,41 @@ describe("Events discovery, search filters, and details", () => {
     await user.click(screen.getByRole("button", { name: /Try again/i }));
     const heroImg = await screen.findByAltText("Cloud Native Summit India");
     heroImg.dispatchEvent(new Event("error"));
+  });
+
+  it("preserves all URL filter parameters when Category and Min price change within the same render tick", async () => {
+    const searchUrls: string[] = [];
+    server.use(
+      http.get(`${TEST_API_BASE}/events/search`, ({ request }) => {
+        searchUrls.push(request.url);
+        return HttpResponse.json({
+          success: true,
+          message: null,
+          data: [mockEventsList[0]!],
+          meta: { page: 1, page_size: 12, total_items: 1, total_pages: 1 },
+        });
+      }),
+    );
+
+    render(
+      <MemoryRouter initialEntries={["/events"]}>
+        <Routes>
+          <Route path="/events" element={<EventsDiscoveryPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("Cloud Native Summit India")).toBeInTheDocument();
+
+    act(() => {
+      fireEvent.change(screen.getByLabelText(/^Category$/i), { target: { value: "conference" } });
+      fireEvent.change(screen.getByLabelText(/Min price \(INR\)/i), { target: { value: "1000" } });
+    });
+
+    await waitFor(() => {
+      const latestUrl = searchUrls.at(-1) ?? "";
+      expect(latestUrl).toContain("category=conference");
+      expect(latestUrl).toContain("min_price=1000");
+    });
   });
 });
