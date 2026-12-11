@@ -2,10 +2,10 @@
 
 A full-stack Event Ticket Booking System built with **FastAPI**, **SQLAlchemy 2.x**, **Alembic**, **PostgreSQL**, **React 19**, **TypeScript**, **Tailwind CSS v4**, and **Zustand**, following Clean Architecture, Test-Driven Development (`Red → Green → Refactor`), and strict security/transactional invariants.
 
-> **Current Status (Part 6 — Sections 1–2 Complete, Ready for Final Assessment Review):**
-> - **Live Infrastructure:** Local PostgreSQL `17.12` (isolated `event_booking` dev & `event_booking_test` test DBs), FastAPI (`http://127.0.0.1:8000`), and React 19 + Vite (`http://localhost:5173`) running cleanly with Alembic `0001`–`0003` applied and demo seed/admin provisioned (`DEV_DB_AUDIT_VIOLATIONS=0` across live inventory).
-> - **Backend Quality Gate:** `97 passed, 0 failed, 0 skipped` (`73` isolated unit tests + `13` API/security tests + `11` live PostgreSQL integration/concurrency tests, **`93.95%`** combined statement/branch coverage; `EXPLAIN ANALYZE` verified `ix_events_active_datetime` index scan at `0.037 ms`), `ruff check` & `ruff format --check` clean.
-> - **Frontend Quality Gate:** `12` test files (`62 / 62` Vitest/RTL/MSW tests passing, **`95.37%`** statements/lines, **`85.36%`** branches, **`92.85%`** functions), `0` TypeScript errors, `0` ESLint errors, Vite production build verified (`11.51s`).
+> **Current Status (Part 6 — Sections 1–5 Complete, Ready for Final Assessment Review):**
+> - **Live Infrastructure:** Local PostgreSQL `17.12` (isolated `event_booking` dev & `event_booking_test` test DBs), FastAPI (`http://127.0.0.1:8000`), and React 19 + Vite (`http://localhost:5173`) running cleanly with Alembic `0001`–`0003` applied (`alembic check` clean) and demo seed/admin provisioned (`DEV_DB_AUDIT_VIOLATIONS=0` across live inventory).
+> - **Backend Quality Gate:** `109 passed, 0 failed, 0 skipped` (`77` unit tests + `16` API/OpenAPI/live-Postgres HTTP tests + `8` live PostgreSQL schema/constraint/O(1) query tests + `8` barrier-synchronized PostgreSQL concurrency/row-lock/`55P03`/`40P01` deadlock tests, **`95.01%`** combined statement/branch coverage), `ruff check` & `ruff format --check` clean (`130` files).
+> - **Frontend Quality Gate:** `12` test files (`62 / 62` Vitest/RTL/MSW tests passing), `0` TypeScript errors, `0` ESLint errors, Vite production build verified (`11.51s`).
 > - **Live Browser E2E & Accessibility (Playwright):** Desktop `chromium` (**`3 / 3 passed (49.7s)`**) and Pixel 5 `mobile-chrome` (**`2 / 2 passed (15.7s)`**) verified with `@axe-core/playwright` (`0` WCAG violations), URL-filter reload persistence, `320px–1920px` zero horizontal overflow, customer & admin workflows, sold-out add-seats recovery, multipart PNG upload/WebP rendering, `pypdf` PDF parsing, QR verification + `?token=` URL auto-verify, role-injection rejection, and cross-account isolation.
 
 ---

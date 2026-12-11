@@ -1,44 +1,42 @@
-# Backend Test Report (Part 6 — Sections 1–2)
+# Backend Test Report (Part 6 — Sections 1–5)
 
 **Execution Date:** 2026-12-11  
-**Environment:** Windows (`win32`), Python `3.12.1` (`backend\.venv`), FastAPI `0.167.0`, SQLAlchemy `2.0.59`, Alembic `1.20.1`, Pydantic `2.14.4`, PostgreSQL `17.12` (`event_booking_test`)  
-**Static Analysis:** `ruff check .` (`All checks passed!`) · `ruff format --check .` (`128 files already formatted`)
+**Environment:** Windows (`win32`), Python `3.12.1` (`backend\.venv`), FastAPI `0.167.0`, SQLAlchemy `2.0.59`, Alembic `1.20.1`, Pydantic `2.14.4`, PostgreSQL `17.12` (`event_booking_test` & `event_booking`)  
+**Static Analysis & Migrations:** `ruff check .` (`All checks passed!`) · `ruff format --check .` (`130 files already formatted`) · `alembic check` (`No new upgrade operations detected.`) · Dev DB audit (`DEV_DB_AUDIT_VIOLATIONS=0`)
 
 ---
 
-## 1. Isolated Backend Unit Test Suite (`pytest tests/unit --cov=app --cov-branch`)
+## 1. Isolated Backend Unit Test Suite (`pytest tests/unit`)
 
 Runs completely offline with zero PostgreSQL server, HTTP server, or SMTP server dependencies (`Fake*` repository/UoW/clock/sender test doubles).
 
-- **Executed:** `73` unit tests
-- **Passed:** `73` | **Failed:** `0` | **Skipped:** `0` (`27.62s`)
-- **Service & Schema Unit Coverage Highlights (Unit-Only):**
+- **Collected / Executed:** `77` unit tests (`4` new SQLSTATE/UoW tests added in Part 6 Section 5 via TDD in `tests/unit/test_database_schema.py`)
+- **Passed:** `77` | **Failed:** `0` | **Skipped:** `0` (verified within full `109`-test suite run)
+- **Service & Schema Coverage Highlights (Full Suite):**
   - `app/modules/auth/schemas.py`: **`100%`** (`RegisterRequest` 15–128 char password boundaries, blank name & all-whitespace password rejection while preserving passphrase spaces)
-  - `app/modules/auth/service.py`: **`93%`**
-  - `app/modules/events/service.py`: **`99%`** (`EventService` CRUD, duplicate code normalization, category/price/seat/date-range boundaries, `add_seats`, soft deletion lifecycle)
-  - `app/modules/bookings/service.py`: **`96%`**, `schemas.py`: **`100%`** (`Decimal` totals, historical price snapshots, exact inventory boundary, started-event rejection at exact `event_datetime`, owner-only cancellation & double-cancellation block, `Idempotency-Key` expiration/conflict)
-  - `app/modules/media/service.py` & `schemas.py`: **`100%`** (Pillow validation, EXIF transpose, DB-failure file compensation, ACL published vs admin-only unpublished access, `cleanup_orphan_media`)
+  - `app/modules/auth/service.py`: **`95%`**
+  - `app/modules/events/service.py`: **`100%`**, `events/router.py`: **`100%`**, `events/repository.py`: **`97%`** (`EventService` CRUD, duplicate code normalization, category/price/seat/date-range boundaries, `add_seats`, soft deletion lifecycle)
+  - `app/modules/bookings/models.py`: **`100%`**, `bookings/schemas.py`: **`100%`**, `bookings/router.py`: **`98%`**, `bookings/service.py`: **`96%`**, `bookings/repository.py`: **`95%`** (`Decimal` totals, historical price snapshots, exact inventory boundary, started-event rejection at exact `event_datetime`, owner-only cancellation & double-cancellation block, `Idempotency-Key` expiration/conflict)
+  - `app/modules/media/service.py` & `schemas.py`: **`100%`** (`Pillow` validation, EXIF transpose, DB-failure file compensation, ACL published vs admin-only unpublished access, `cleanup_orphan_media`)
   - `app/modules/notifications/service.py`: **`100%`** (HTML autoescaping, CRLF header injection guard, disabled toggle skip, SMTP error isolation)
-  - `app/modules/tickets/service.py`: **`93%`**, `schemas.py`: **`100%`** (Unicode `₹` ReportLab PDF, QR pixel parity, canonical `/admin/verify?token=` URL extraction & tampering rejection)
+  - `app/modules/tickets/router.py`: **`100%`**, `tickets/service.py`: **`93%`**, `schemas.py`: **`100%`** (Unicode `₹` ReportLab PDF, QR pixel parity, canonical `/admin/verify?token=` URL extraction & tampering rejection)
+  - `app/database/unit_of_work.py`: **`100%`** (commit/rollback semantics, SQLSTATE `23505`/`40P01`/`40001`/`55P03` domain mapping both inside `with` blocks and on `commit()`)
 
-*(Note: Unit tests added during Part 6 Section 2 audit cleanly separate genuine Red → Green defect fixes — `RegisterRequest` all-whitespace password rejection — from honest post-implementation boundary/characterization tests.)*
+*(Note: New behaviors & defect fixes follow strict Red → Green → Refactor commits; verification of pre-existing rules is honestly labeled as boundary/integration/concurrency coverage.)*
 
 ---
 
 ## 2. Complete Backend Test Suite with Live PostgreSQL (`pytest --cov=app --cov-branch --cov-fail-under=90 -v`)
 
-- **Total Tests Collected / Passed:** **`97 passed, 0 failed, 0 skipped`** (`32.53s`)
-  - **`73`** isolated unit tests (`tests/unit/`)
-  - **`13`** FastAPI HTTP API & security boundary tests (`tests/api/`)
-  - **`6`** live PostgreSQL integration & Alembic tests (`tests/integration/test_postgres_integration.py`)
-  - **`5`** barrier-synchronized PostgreSQL concurrency tests (`tests/concurrency/test_postgres_concurrency.py`)
-- **Combined Statement + Branch Coverage:** **`93.95%`** (`2606` statements / `112` missed; `402` branches / `58` partial)
-  - `app/modules/events/service.py`: **`100%`** | `events/router.py`: **`100%`** | `events/repository.py`: **`96%`**
-  - `app/modules/bookings/models.py`: **`100%`** | `bookings/schemas.py`: **`100%`** | `bookings/router.py`: **`98%`** | `bookings/service.py`: **`96%`** | `bookings/repository.py`: **`92%`**
-  - `app/modules/auth/schemas.py`: **`100%`** | `auth/service.py`: **`95%`** | `auth/repository.py`: **`91%`** | `auth/router.py`: **`85%`**
-  - `app/modules/tickets/router.py`: **`100%`** | `tickets/service.py`: **`93%`**
-  - `app/modules/media/service.py`: **`100%`** | `media/router.py`: **`93%`**
-  - `app/modules/notifications/service.py`: **`100%`** | `app/modules/users/*`: **`100%`** | `app/modules/health/router.py`: **`100%`**
+- **Total Tests Collected / Passed:** **`109 passed, 0 failed, 0 skipped`** (`24.89s`)
+  - **`77`** isolated unit tests (`tests/unit/`)
+  - **`16`** FastAPI HTTP API, OpenAPI contract & security boundary tests (`tests/api/`, including `test_api_postgres_e2e.py` full HTTP → live PostgreSQL workflow with zero repository fakes)
+  - **`8`** live PostgreSQL integration, Alembic, constraint & O(1) query-efficiency tests (`tests/integration/test_postgres_integration.py`)
+  - **`8`** barrier-synchronized PostgreSQL concurrency, row-lock isolation, `lock_timeout` (`55P03`), AB/BA deadlock (`40P01`) & storm tests (`tests/concurrency/test_postgres_concurrency.py`)
+- **Combined Statement + Branch Coverage:** **`95.01%`** (`2616` statements / `85` missed; `408` branches / `54` partial)
+  - `app/database/unit_of_work.py`: **`100%`** | `app/exceptions/domain.py`: **`100%`** | `app/exceptions/handlers.py`: **`96%`**
+  - `app/middleware/request_context.py`: **`100%`** | `app/middleware/security_headers.py`: **`100%`**
+  - `app/modules/users/*`: **`100%`** | `app/modules/health/router.py`: **`100%`**
 
 ---
 
@@ -47,10 +45,14 @@ Runs completely offline with zero PostgreSQL server, HTTP server, or SMTP server
 1. **`RegisterRequest` & Frontend `registerSchema` Accepted All-Whitespace Secrets:**
    - **Symptom:** A password of 15 space characters (`"               "`) satisfied `min_length=15` and registered cleanly.
    - **Fix (`Red` in `test_auth_security.py` → `Green` in `app/modules/auth/schemas.py` & `frontend/src/features/auth/schemas/auth.schemas.ts`):** Added `validate_non_blank_password` rejecting entirely whitespace passwords while preserving legitimate internal/leading spaces inside multi-word passphrases.
+2. **Untranslated Deadlock / Lock-Timeout SQLSTATEs & In-Block UoW Exceptions (`40P01`, `40001`, `55P03`):**
+   - **Symptom:** PostgreSQL `OperationalError` / `IntegrityError` raised inside `with SqlAlchemyUnitOfWork(session):` (e.g., on `SELECT ... FOR UPDATE` or `uow.flush()`) bypassed `translate_database_error()`, and PostgreSQL lock/deadlock SQLSTATEs (`40P01`, `40001`, `55P03`) mapped generically as `DatabaseUnavailableError` (`503`) or surfaced as unhandled `500`s.
+   - **Fix (`Red` [`bc4550f`] in `tests/unit/test_database_schema.py` → `Green` [`6a3c6e6`] in `app/database/unit_of_work.py`, `app/exceptions/domain.py`, `app/exceptions/handlers.py`):** Introduced `ConcurrencyConflictError` (`409 CONCURRENCY_CONFLICT`), mapped SQLSTATEs `40P01`/`40001`/`55P03` cleanly, and translated exceptions raised inside the `with` block after rollback — verified against real PostgreSQL `SET LOCAL lock_timeout = '100ms'` and AB/BA circular deadlocks in `tests/concurrency/test_postgres_concurrency.py`.
 
 ---
 
-## 4. Remaining Integration & Known Limitations Scope
+## 4. API Contracts, Database Constraints & Concurrency Coverage (Part 6 Sections 3–5)
 
-- **FastAPI `BackgroundTasks` & In-Process Rate Limiter:** Verified via `FakeEmailSender` and `TestClient` (`429 Retry-After`); multi-worker durability would require external outbox/Redis outside current local single-process scope.
-- **API Integration Deep Matrix (`Part 6 Section 3+`):** Covered core endpoints and contracts (`13` API tests + `11` PostgreSQL/concurrency suites); any dedicated Part 6 Section 3+ API/security expansions can build cleanly on `tests/api/` and `tests/factories/fakes.py`.
+- **Section 3 (FastAPI API & Contracts):** `test_openapi_and_contracts.py` validates `/openapi.json` method & security coverage across all mandatory/supporting endpoints, standardized `405 METHOD_NOT_ALLOWED` & malformed JSON `422` envelopes, server-generated `X-Request-ID` anti-spoofing, and forged `X-Role`/`X-User-Role` rejection; `test_api_postgres_e2e.py` verifies real FastAPI → PostgreSQL end-to-end HTTP flows (health readiness, auth, media ACL, search, idempotent booking & `409` conflict, `Decimal` historical pricing, PDF bytes, IDOR isolation, cancellation restoration, and event soft-delete) with zero fakes.
+- **Section 4 (PostgreSQL Database & Migrations):** Verified fail-closed `event_booking_test` target check, `alembic.command.check`, exact `NUMERIC(12,2)`/`NUMERIC(18,2)` arithmetic, raw-SQL enforcement of all `CHECK` constraints (`seats_available >= 0`, `seats_available <= total_capacity`, `ticket_price >= 0`, `tickets >= 1`, `total_price = unit_price * tickets`, `cancelled_at` consistency) and `ON DELETE RESTRICT` foreign keys, plus bounded `O(1)` (`<= 3` queries) listing on `list_my_bookings` via `before_cursor_execute`.
+- **Section 5 (PostgreSQL Locking & High Contention):** Verified row-lock isolation (`Event A` `FOR UPDATE` does not delay `Event B`), lock release after transaction rollback, `55P03 lock_timeout` & AB/BA `40P01` deadlock translation, `10` simultaneous cancellations restoring seats once, `20` barrier-synchronized bookings for `10` seats, and a mixed `10`-thread storm (price update + `add_seats` + cancellations + bookings) preserving `total_capacity == seats_available + SUM(confirmed tickets)`.

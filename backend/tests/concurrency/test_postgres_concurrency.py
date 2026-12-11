@@ -821,8 +821,8 @@ def test_postgres_lock_timeout_and_deadlock_translate_to_concurrency_conflict() 
                     pytest.raises(ConcurrencyConflictError),
                     SqlAlchemyUnitOfWork(waiter_s),
                 ):
-                        waiter_s.execute(text("SET LOCAL lock_timeout = '100ms'"))
-                        SqlAlchemyEventRepository(waiter_s).get_for_update(ev_x_id)
+                    waiter_s.execute(text("SET LOCAL lock_timeout = '100ms'"))
+                    SqlAlchemyEventRepository(waiter_s).get_for_update(ev_x_id)
             finally:
                 release.set()
                 holder.result(timeout=10)
