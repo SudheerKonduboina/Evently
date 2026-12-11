@@ -1,6 +1,8 @@
 """ReportLab PDF ticket renderer with markup escaping and 60-30-10 design."""
 
+from functools import lru_cache
 from io import BytesIO
+from pathlib import Path
 from typing import Protocol
 from xml.sax.saxutils import escape
 
@@ -10,6 +12,8 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFError, TTFont
 from reportlab.platypus import Image as RLImage
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
@@ -22,6 +26,44 @@ _SECONDARY_TEXT = colors.HexColor("#475569")
 _ACCENT_BLUE = colors.HexColor("#2563EB")
 _SUCCESS_GREEN = colors.HexColor("#15803D")
 _BORDER_SLATE = colors.HexColor("#E2E8F0")
+
+_UNICODE_FONT_CANDIDATES: tuple[tuple[str, str, str, str], ...] = (
+    (
+        "EventlySans",
+        "EventlySans-Bold",
+        r"C:\Windows\Fonts\segoeui.ttf",
+        r"C:\Windows\Fonts\segoeuib.ttf",
+    ),
+    (
+        "EventlyArial",
+        "EventlyArial-Bold",
+        r"C:\Windows\Fonts\arial.ttf",
+        r"C:\Windows\Fonts\arialbd.ttf",
+    ),
+    (
+        "EventlyDejaVu",
+        "EventlyDejaVu-Bold",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    ),
+)
+
+
+@lru_cache(maxsize=1)
+def _resolve_pdf_fonts() -> tuple[str, str]:
+    """Register a Unicode TTF font family covering INR glyphs when available."""
+    for reg_name, bold_name, reg_path, bold_path in _UNICODE_FONT_CANDIDATES:
+        reg_file = Path(reg_path)
+        bold_file = Path(bold_path)
+        if not (reg_file.is_file() and bold_file.is_file()):
+            continue
+        try:
+            pdfmetrics.registerFont(TTFont(reg_name, str(reg_file)))
+            pdfmetrics.registerFont(TTFont(bold_name, str(bold_file)))
+            return reg_name, bold_name
+        except (OSError, TTFError):
+            continue
+    return "Helvetica", "Helvetica-Bold"
 
 
 class TicketPdfRenderer(Protocol):
@@ -62,18 +104,19 @@ class ReportLabTicketRenderer:
             title=f"Ticket {ticket.booking_reference}",
         )
 
+        regular_font, bold_font = _resolve_pdf_fonts()
         styles = getSampleStyleSheet()
         brand_style = ParagraphStyle(
             "Brand",
             parent=styles["Normal"],
-            fontName="Helvetica-Bold",
+            fontName=bold_font,
             fontSize=14,
             textColor=_ACCENT_BLUE,
         )
         title_style = ParagraphStyle(
             "EventTitle",
             parent=styles["Heading1"],
-            fontName="Helvetica-Bold",
+            fontName=bold_font,
             fontSize=20,
             leading=24,
             textColor=_PRIMARY_TEXT,
@@ -82,7 +125,7 @@ class ReportLabTicketRenderer:
         sub_style = ParagraphStyle(
             "Sub",
             parent=styles["Normal"],
-            fontName="Helvetica",
+            fontName=regular_font,
             fontSize=10,
             leading=14,
             textColor=_SECONDARY_TEXT,
@@ -90,14 +133,14 @@ class ReportLabTicketRenderer:
         label_style = ParagraphStyle(
             "Label",
             parent=styles["Normal"],
-            fontName="Helvetica-Bold",
+            fontName=bold_font,
             fontSize=8,
             textColor=_SECONDARY_TEXT,
         )
         value_style = ParagraphStyle(
             "Value",
             parent=styles["Normal"],
-            fontName="Helvetica-Bold",
+            fontName=bold_font,
             fontSize=11,
             leading=15,
             textColor=_PRIMARY_TEXT,
@@ -105,7 +148,7 @@ class ReportLabTicketRenderer:
         status_style = ParagraphStyle(
             "Status",
             parent=styles["Normal"],
-            fontName="Helvetica-Bold",
+            fontName=bold_font,
             fontSize=10,
             textColor=_SUCCESS_GREEN,
         )

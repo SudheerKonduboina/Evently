@@ -94,6 +94,23 @@ class BookingService:
         tickets: int,
         idempotency_key: str | None = None,
     ) -> Booking:
+        booking, _ = self.create_booking_with_status(
+            user_id=user_id,
+            event_id=event_id,
+            tickets=tickets,
+            idempotency_key=idempotency_key,
+        )
+        return booking
+
+    def create_booking_with_status(
+        self,
+        *,
+        user_id: UUID,
+        event_id: UUID,
+        tickets: int,
+        idempotency_key: str | None = None,
+    ) -> tuple[Booking, bool]:
+        """Persist a booking atomically and return (booking, created_new)."""
         if tickets < 1:
             raise ValidationDomainError("Ticket quantity must be a whole number of at least 1.")
 
@@ -115,7 +132,7 @@ class BookingService:
                         existing_key.booking_id, user_id
                     )
                     if existing_booking is not None:
-                        return existing_booking
+                        return existing_booking, False
 
             event = self._event_repo.get_for_update(event_id)
             if event is None:
@@ -177,7 +194,7 @@ class BookingService:
                 "ticket_quantity": tickets,
             },
         )
-        return booking
+        return booking, True
 
     def cancel_booking(self, *, booking_id: UUID, user_id: UUID) -> Booking:
         now = self._clock.now()

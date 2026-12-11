@@ -64,7 +64,7 @@ def _setup_media_ticket_client(
     user_repo = FakeUserRepository()
     session_repo = FakeRefreshSessionRepository()
     event_repo = FakeEventRepository()
-    media_repo = FakeMediaRepository()
+    media_repo = FakeMediaRepository(event_repo=event_repo)
     booking_repo = FakeBookingRepository()
     hasher = Argon2PasswordHasher()
     tokens = JwtTokenProvider(settings=settings, clock=clock)
@@ -299,14 +299,17 @@ def test_welcome_and_idempotent_booking_emails_and_media_replacement_flow(tmp_pa
             },
         )
         assert reg_ok.status_code == 201
-        assert client.post(
-            "/api/auth/register",
-            json={
-                "name": "Neha",
-                "email": "neha.verify@example.com",
-                "password": "VerySecurePassword123!",
-            },
-        ).status_code == 409
+        assert (
+            client.post(
+                "/api/auth/register",
+                json={
+                    "name": "Neha",
+                    "email": "neha.verify@example.com",
+                    "password": "VerySecurePassword123!",
+                },
+            ).status_code
+            == 409
+        )
         assert len(sender.sent_messages) == 1
         assert "Welcome" in sender.sent_messages[0].subject
 

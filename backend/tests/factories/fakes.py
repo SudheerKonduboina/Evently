@@ -127,8 +127,9 @@ class FakeRefreshSessionRepository:
 class FakeMediaRepository:
     """In-memory implementation of MediaRepositoryProtocol."""
 
-    def __init__(self) -> None:
+    def __init__(self, event_repo: "FakeEventRepository | None" = None) -> None:
         self.assets_by_id: dict[UUID, MediaAsset] = {}
+        self._event_repo = event_repo
 
     def add(self, asset: MediaAsset) -> None:
         self.assets_by_id[asset.id] = asset
@@ -137,7 +138,12 @@ class FakeMediaRepository:
         return self.assets_by_id.get(media_id)
 
     def is_referenced_by_active_event(self, media_id: UUID) -> bool:
-        return False
+        if self._event_repo is None:
+            return False
+        return any(
+            ev.deleted_at is None and ev.media_id == media_id
+            for ev in self._event_repo.events_by_id.values()
+        )
 
 
 class FakeEventRepository:

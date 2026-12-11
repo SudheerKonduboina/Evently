@@ -1,6 +1,7 @@
 """Application service coordinating ticket PDF generation and QR verification."""
 
 import logging
+from urllib.parse import parse_qs, urlparse
 from uuid import UUID
 
 from app.core.config import Settings
@@ -22,6 +23,19 @@ from app.modules.tickets.schemas import TicketDocumentData, TicketVerificationRe
 from app.modules.users.protocols import UserRepositoryProtocol
 
 logger = logging.getLogger("app.tickets")
+
+
+def _extract_ticket_token(raw_input: str) -> str:
+    """Extract raw v1.<id>.<sig> token whether pasted directly or scanned as a verification URL."""
+    cleaned = raw_input.strip()
+    if not cleaned:
+        return ""
+    if "://" in cleaned or "?" in cleaned:
+        parsed = urlparse(cleaned)
+        token_values = parse_qs(parsed.query).get("token")
+        if token_values:
+            return token_values[0].strip()
+    return cleaned
 
 
 class TicketService:
@@ -83,7 +97,7 @@ class TicketService:
                     event_image_bytes = None
 
         signed_token = self._signer.sign(booking.id)
-        qr_url = f"{self._settings.frontend_base_url}/admin/tickets/verify?token={signed_token}"
+        qr_url = f"{self._settings.frontend_base_url}/admin/verify?token={signed_token}"
         dto = TicketDocumentData(
             booking_reference=booking.booking_reference,
             event_code=event.event_code,
@@ -129,7 +143,7 @@ class TicketService:
 
     def verify_ticket_token(self, raw_token: str) -> TicketVerificationResponse:
         now = self._clock.now()
-        token = raw_token.strip()
+        token = _extract_ticket_token(raw_token)
         if not token or "." not in token:
             return TicketVerificationResponse(
                 is_valid=False,

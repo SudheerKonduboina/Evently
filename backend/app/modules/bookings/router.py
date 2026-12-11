@@ -74,7 +74,7 @@ def book_event(
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> SuccessResponse[BookingResponse]:
     """Reserve seats atomically and persist a confirmed ticket booking."""
-    booking = booking_service.create_booking(
+    booking, is_new_booking = booking_service.create_booking_with_status(
         user_id=current_user.id,
         event_id=event_id,
         tickets=payload.tickets,
@@ -83,7 +83,7 @@ def book_event(
     event = event_service.get_event(event_id)
 
     notifier = getattr(request.app.state, "notification_service", None)
-    if notifier is not None:
+    if is_new_booking and notifier is not None:
         background_tasks.add_task(
             notifier.send_booking_confirmation,
             customer_name=current_user.name,
