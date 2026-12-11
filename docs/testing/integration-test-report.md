@@ -1,7 +1,7 @@
-# Full-Stack Integration Test Report (Part 5, Sections 1–2)
+# Full-Stack Integration Test Report (Part 5, Sections 1–3)
 
 **Execution Date:** 2026-12-11  
-**Baseline Commit Tested Against:** `c391645` (plus `23f27ff` frontend build & UI verification)  
+**Baseline Commit Tested Against:** `7746011` (`78cd950` backend suite; `7746011` E2E suite)  
 **Classification:** **Integration Ready (Local Full-Stack)**
 
 ---
@@ -24,17 +24,22 @@
 - **Formatting (`ruff format --check .`):** Passed (`128 files already formatted`)
 - **Database Check (`python -m scripts.check_database`):** `Database check OK: PostgreSQL is reachable.`
 - **Full Pytest Suite with Live PostgreSQL (`pytest --cov=app --cov-branch --cov-fail-under=90 -v`):**
-  - **Collected / Executed:** `81` tests (`4` live PostgreSQL integration tests, `3` barrier-synchronized PostgreSQL concurrency tests, `21` FastAPI API/middleware tests, `53` unit tests)
-  - **Passed:** `81` | **Failed:** `0` | **Skipped:** `0`
-  - **Combined Statement + Branch Coverage:** **`92.25%`** (`2566` statements / `134` missed; `390` branches / `83` partial)
+  - **Collected / Executed:** `83` tests (`5` live PostgreSQL integration tests, `4` barrier-synchronized PostgreSQL concurrency tests, `21` FastAPI API/middleware tests, `53` unit tests)
+  - **Passed:** `83` | **Failed:** `0` | **Skipped:** `0`
+  - **Combined Statement + Branch Coverage:** **`92.42%`** (`2566` statements / `135` missed; `390` branches / `77` partial; `app/modules/events/repository.py` at **`96%`**)
+  - **PostgreSQL Query Plan Diagnostic (`EXPLAIN (ANALYZE, BUFFERS)` on live `events` table):**
+    - `Index Scan using ix_events_active_datetime on events (cost=0.14..8.16 rows=1 width=342) (actual time=0.013..0.014 rows=5 loops=1)`
+    - `Buffers: shared hit=2 | Planning Time: 3.877 ms | Execution Time: 0.037 ms`
   - **Notable PostgreSQL Checks Passed:**
     - `test_alembic_migrations_and_postgresql_constraints_and_rollback`
     - `test_refresh_token_rotation_persists_linked_replacement_in_postgres`
     - `test_inventory_lifecycle_historical_pricing_search_and_soft_delete_in_postgres` (100 seats → -3 → -5 → +20 → ₹1,000 → ₹1,500 price bump preserving old totals → cancel 3 = 115 available / 120 capacity)
     - `test_auth_lifecycle_inactive_deactivation_and_role_integrity_in_postgres`
+    - `test_search_wildcard_escaping_and_ist_boundaries_in_postgres` (literal `%`/`_` escaping in `ILIKE`, `Asia/Kolkata` calendar-date boundaries)
     - `test_concurrent_bookings_and_cancellations_preserve_inventory_invariant` (`SELECT ... FOR UPDATE` barrier contention)
     - `test_concurrent_add_seats_and_booking_preserve_inventory_in_postgres` (10 + 5 - 4 = 11 with zero lost updates)
     - `test_concurrent_duplicate_registration_persists_single_user_in_postgres`
+    - `test_concurrent_duplicate_event_code_add_seats_and_delete_vs_booking_in_postgres` (duplicate code `uq_events_event_code`, dual `add-seats` 100 → 150, atomic `delete_event` vs `create_booking` race)
 
 ### Frontend Static, Unit/Component & Production Build (`frontend/`)
 - **TypeScript (`npm run typecheck`):** Passed (`0` errors)
@@ -43,13 +48,13 @@
   - **Test Files:** `12 passed (12)`
   - **Tests:** `55 passed (55)` | **Failed:** `0` | **Skipped:** `0`
   - **Coverage (`v8`):** **`95.00%`** statements, **`85.21%`** branches, **`92.09%`** functions, **`95.00%`** lines
-- **Production Build (`npm run build`):** `tsc -b && vite build` succeeded cleanly (`✓ built in 5.54s`)
+- **Production Build (`npm run build`):** `tsc -b && vite build` succeeded cleanly (`✓ built in 6.30s`)
 
 ### Live End-to-End Playwright Suites (`frontend/e2e/evently.spec.ts` against running PostgreSQL + FastAPI + Vite)
-- **Desktop Chromium (`npx playwright test --project=chromium`):** **`3 passed (21.2s)`**
+- **Desktop Chromium (`npx playwright test --project=chromium`):** **`3 passed (25.6s)`**
   1. Guest redirect to `/login` + `@axe-core/playwright` WCAG 2.2 AA scan (`0` violations)
-  2. Customer lifecycle: register → login → upcoming events → search filters → atomic booking → binary `.pdf` download → `/bookings` verification → `/admin` `403` Forbidden guard → cancellation & seat restoration → sign out & post-logout protected-route redirect (`/login?returnTo=%2Fbookings`)
-  3. Dual-context Admin, Media, QR & Security Isolation lifecycle:
+  2. Customer lifecycle: register → login → upcoming events → combined URL search filters (`name`, `venue`, `category`, `min_price`, `max_price`, sort) + reload persistence → atomic booking → binary `.pdf` download → `/bookings` verification → `/admin` `403` Forbidden guard → cancellation & seat restoration → sign out & post-logout protected-route redirect (`/login?returnTo=%2Fbookings`)
+  3. Dual-context Admin, Media, QR, Inventory Recovery & Security Isolation lifecycle:
      - Admin login + `/admin` WCAG scan (`0` violations)
      - Multipart PNG upload → WebP cover rendered cleanly in customer catalog (`naturalWidth > 0`)
      - Duplicate `event_code` `409` rejection + `add-seats` (+20)
@@ -59,7 +64,8 @@
      - Signed QR verification at `/admin/verify` (rejects tampered tokens, accepts confirmed booking token, immediately rejects after cancellation)
      - Registration role-injection rejection (`POST /api/auth/register` with `role: "admin"` → `422`)
      - Customer B isolation: empty `/bookings`, `/bookings/{otherId}` unavailable UI, direct API `POST /cancel` → `404`, `GET /ticket` → `404`, `POST /events` → `403`
-- **Mobile Chrome (`npx playwright test --project=mobile-chrome --grep "Live Customer"`, Pixel 5 viewport):** **`2 passed (11.6s)`**
+     - Sold-out recovery: `2`-seat event booked to `0/2` (`Booking unavailable` / `Sold out` disabled) → admin adds `3` seats → customer re-books `1` ticket (`2/5`) → clean cancellations and soft-delete teardown
+- **Mobile Chrome (`npx playwright test --project=mobile-chrome --grep "Live Customer"`, Pixel 5 viewport):** **`2 passed (12.9s)`**
 
 ---
 
