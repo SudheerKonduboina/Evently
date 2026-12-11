@@ -10,9 +10,10 @@
 | Verification Check | Observed Result | Notes |
 | :--- | :--- | :--- |
 | **Root Commit (`git rev-list --max-parents=0 HEAD`)** | `3ed837f387b00fe6e2de119d9bb20905ac480e58` (`Fri Dec 11 15:36:53 2026 +0530`) | Initial Stages 1–5 design/spec commit (`docs(architecture): complete stages 1-5 ...`); history created cleanly without timestamp tampering |
-| **Total Audited Commits (pre-audit HEAD `e08c1c9`)** | **`83` commits** | Chronological progression from architecture docs -> backend TDD modules -> frontend modules -> integration -> Part 6 testing/perf -> Part 7 docs |
-| **AI Co-Authorship Compliance** | **`83 / 83` (`0` missing)** | Every AI-assisted commit carries `Co-authored-by: Antigravity <AI@users.noreply.github.com>` after two blank lines |
-| **Sensitive / Build Artifacts Tracked (`git ls-files`)** | **`263` tracked files, `0` leaked artifacts** | `.gitignore` cleanly excludes `.env`, `.env.*` (preserving `.env.example`), `.venv/`, `node_modules/`, `dist/`, `coverage/`, `coverage.json`, `playwright-report/`, `test-results/`, and runtime uploads under `storage/` |
+| **Total Audited Commits (at `8ac6fa8`)** | **`85` commits** | Chronological progression from architecture docs -> backend TDD modules -> frontend modules -> integration -> Part 6 testing/perf -> Part 7 docs + lockfile fix (`8ac6fa8`) |
+| **AI Co-Authorship Compliance** | **`85 / 85` (`0` missing)** | Every AI-assisted commit carries `Co-authored-by: Antigravity <AI@users.noreply.github.com>` after two blank lines |
+| **Tracked Secret Scan & File Hygiene (`git ls-files`)** | **`267` tracked files scanned (`0` findings)** | Verified `0` AWS/PAT/private-key/JWT literal matches; `.gitignore` excludes `.env`, `.venv/`, `node_modules/`, `dist/`, `coverage.json`, `playwright-report/`, `test-results/`, and uploads |
+| **Fresh-Clone Reproducibility (`git clone --no-local`)** | **PASS (`8ac6fa8`)** | Empty `event_booking_test` schema `alembic upgrade head` (`0001`–`0003`) & `alembic check` clean, `ruff check .` clean, backend `87/87` unit tests pass, `npm ci` (`421` packages), `typecheck`, and `vite build` pass |
 | **Debug Leftovers Check** | **`0` findings** | `0` stray `print(` calls in `backend/app/` and `0` stray `console.log(` calls in production `frontend/src/` |
 
 ---
