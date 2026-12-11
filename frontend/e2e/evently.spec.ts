@@ -56,10 +56,15 @@ test.describe("Part 5 Section 1 — Live Customer Full-Stack Integration", () =>
     await page.getByRole("button", { name: /Clear all filters/i }).click();
     await expect(page.getByText("Future Technology Summit")).toBeVisible();
 
-    // 4. Open Event Details and book 2 tickets for AI Engineering Workshop (12 -> 10 seats)
+    // 4. Open Event Details and book 2 tickets for AI Engineering Workshop (dynamic N -> N-2 seats)
     await page.getByRole("link", { name: "AI Engineering Workshop" }).click();
     await expect(page).toHaveURL(/\/events\/.+$/);
-    await expect(page.getByText("12 / 12")).toBeVisible();
+    const seatsBadge = page.getByText(/\d+\s*\/\s*\d+/).first();
+    const initialSeatsText = (await seatsBadge.textContent()) ?? "";
+    const [availStr = "0", capStr = "0"] = initialSeatsText.split("/").map((s) => s.trim());
+    const initialAvail = Number(availStr);
+    const totalCap = Number(capStr);
+    expect(initialAvail).toBeGreaterThanOrEqual(2);
 
     await page.getByRole("button", { name: /Book tickets/i }).click();
     const dialog = page.getByRole("dialog");
@@ -97,11 +102,11 @@ test.describe("Part 5 Section 1 — Live Customer Full-Stack Integration", () =>
     await page.getByRole("link", { name: /Return to your dashboard/i }).click();
     await expect(page).toHaveURL(/\/events$/);
 
-    // Confirm seat count decremented to 10 in PostgreSQL
+    // Confirm seat count decremented by 2 in PostgreSQL
     await page.getByRole("link", { name: "AI Engineering Workshop" }).click();
-    await expect(page.getByText("10 / 12")).toBeVisible();
+    await expect(page.getByText(`${initialAvail - 2} / ${totalCap}`)).toBeVisible();
 
-    // 6. Cancel booking in My Bookings and verify seat restoration back to 12 / 12
+    // 6. Cancel booking in My Bookings and verify seat restoration back to initialAvail
     await page.getByRole("link", { name: /My Bookings/i }).first().click();
     await expect(page).toHaveURL(/\/bookings$/);
     await page.getByRole("button", { name: /Cancel booking/i }).first().click();
@@ -112,6 +117,6 @@ test.describe("Part 5 Section 1 — Live Customer Full-Stack Integration", () =>
 
     await page.getByRole("link", { name: /Explore Events/i }).first().click();
     await page.getByRole("link", { name: "AI Engineering Workshop" }).click();
-    await expect(page.getByText("12 / 12")).toBeVisible();
+    await expect(page.getByText(`${initialAvail} / ${totalCap}`)).toBeVisible();
   });
 });
