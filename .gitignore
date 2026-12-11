@@ -1,0 +1,38 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.ruff_cache/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Local media uploads
+backend/storage/events/*
+backend/storage/temporary/*
+!backend/storage/events/.gitkeep
+!backend/storage/temporary/.gitkeep
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/coverage/
+playwright-report/
+test-results/
+
+# Logs, temp & OS
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
