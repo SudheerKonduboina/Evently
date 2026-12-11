@@ -1,5 +1,5 @@
 import { Filter, Search, SlidersHorizontal, Ticket, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { EmptyState } from "../../../components/feedback/EmptyState";
@@ -99,10 +99,26 @@ export function EventsDiscoveryPage() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
   const requestSeqRef = useRef(0);
+  const pendingParamsRef = useRef<URLSearchParams>(new URLSearchParams(searchParams));
   const lastDebouncedSyncRef = useRef<{ name: string; venue: string }>({
     name: committedFilters.name ?? "",
     venue: committedFilters.venue ?? "",
   });
+
+  useEffect(() => {
+    pendingParamsRef.current = new URLSearchParams(searchParams);
+  }, [searchParams]);
+
+  const commitSearchParams = useCallback(
+    (mutator: (next: URLSearchParams) => void, replace = false) => {
+      // Accumulate queued query mutations against a mutable ref so rapid same-tick updates do not overwrite each other.
+      const next = new URLSearchParams(pendingParamsRef.current);
+      mutator(next);
+      pendingParamsRef.current = next;
+      setSearchParams(next, replace ? { replace: true } : undefined);
+    },
+    [setSearchParams],
+  );
 
   useEffect(() => {
     const urlName = committedFilters.name ?? "";
@@ -128,24 +144,19 @@ export function EventsDiscoveryPage() {
         return;
       }
       lastDebouncedSyncRef.current = { name: trimmedName, venue: trimmedVenue };
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          if (trimmedName) next.set("name", trimmedName);
-          else next.delete("name");
+      commitSearchParams((next) => {
+        if (trimmedName) next.set("name", trimmedName);
+        else next.delete("name");
 
-          if (trimmedVenue) next.set("venue", trimmedVenue);
-          else next.delete("venue");
+        if (trimmedVenue) next.set("venue", trimmedVenue);
+        else next.delete("venue");
 
-          next.set("page", "1");
-          return next;
-        },
-        { replace: true },
-      );
+        next.set("page", "1");
+      }, true);
     }, 250);
 
     return () => window.clearTimeout(timer);
-  }, [nameInput, venueInput, committedFilters.name, committedFilters.venue, setSearchParams]);
+  }, [nameInput, venueInput, committedFilters.name, committedFilters.venue, commitSearchParams]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -190,40 +201,36 @@ export function EventsDiscoveryPage() {
   }, [committedFilters, reloadTick]);
 
   const updateFilterParam = (key: string, value: string) => {
-    setSearchParams((prev) => {
-      const next = new URLSearchParams(prev);
+    commitSearchParams((next) => {
       if (value) {
         next.set(key, value);
       } else {
         next.delete(key);
       }
       next.set("page", "1");
-      return next;
     });
   };
 
   const clearAllFilters = () => {
     setNameInput("");
     setVenueInput("");
-    setSearchParams(new URLSearchParams());
+    const empty = new URLSearchParams();
+    pendingParamsRef.current = empty;
+    setSearchParams(empty);
   };
 
   const handleSortChange = (combined: string) => {
     const [sortBy = "event_datetime", sortOrder = "asc"] = combined.split(":");
-    setSearchParams((prev) => {
-      const next = new URLSearchParams(prev);
+    commitSearchParams((next) => {
       next.set("sort_by", sortBy);
       next.set("sort_order", sortOrder);
       next.set("page", "1");
-      return next;
     });
   };
 
   const handlePageChange = (nextPage: number) => {
-    setSearchParams((prev) => {
-      const next = new URLSearchParams(prev);
+    commitSearchParams((next) => {
       next.set("page", String(nextPage));
-      return next;
     });
   };
 
