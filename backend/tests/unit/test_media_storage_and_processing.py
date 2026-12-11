@@ -179,3 +179,42 @@ def test_media_service_enforces_size_limit_and_orphan_cleanup(tmp_path: Path) ->
     assert apply_summary.deleted_count == 2
     assert storage.exists(orphan_asset.cover_storage_key) is False
     assert storage.exists(asset.cover_storage_key) is True
+
+
+@pytest.mark.unit
+def test_pillow_exif_transpose_and_upload_db_failure_compensation(tmp_path: Path) -> None:
+    settings = build_test_settings(media_root=tmp_path)
+    processor = PillowImageProcessor(settings=settings)
+
+    # EXIF orientation=6 (90 deg CW): 200x100 raw landscape rotates to 100x200 portrait
+    buf = BytesIO()
+    img = Image.new("RGB", (200, 100), color=(37, 99, 235))
+    exif = img.getexif()
+    exif[0x0112] = 6
+    img.save(buf, format="JPEG", exif=exif)
+
+    processed = processor.process(buf.getvalue())
+    assert processed.cover_width == 100
+    assert processed.cover_height == 200
+
+    # If repository fails after storage.save, compensating cleanup must remove both saved files
+    class FailingMediaRepo(FakeMediaRepository):
+        def add(self, media: MediaAsset) -> None:
+            raise RuntimeError("Simulated DB failure")
+
+    storage = LocalMediaStorage(tmp_path)
+    failing_service = MediaService(
+        unit_of_work_factory=FakeUnitOfWork,
+        media_repository=FailingMediaRepo(),
+        storage=storage,
+        image_processor=processor,
+        clock=FakeClock(),
+        settings=settings,
+    )
+    with pytest.raises(RuntimeError, match="Simulated DB failure"):
+        failing_service.upload_event_image(
+            admin_id=uuid4(),
+            raw_bytes=_make_image_bytes(fmt="WEBP", size=(300, 200)),
+        )
+
+    assert list(tmp_path.rglob("*.webp")) == []

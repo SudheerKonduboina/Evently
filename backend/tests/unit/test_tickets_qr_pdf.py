@@ -211,3 +211,130 @@ def test_ticket_service_enforces_ownership_cancellation_and_verification() -> No
     cancelled_verify = service.verify_ticket_token(token)
     assert cancelled_verify.is_valid is False
     assert cancelled_verify.verification_status == "cancelled"
+
+
+@pytest.mark.unit
+def test_reportlab_renderer_supports_unicode_rupee_and_long_wrapped_text() -> None:
+    settings = build_test_settings()
+    renderer = ReportLabTicketRenderer(
+        app_name=settings.app_name,
+        qr_generator=QrCodePngGenerator(),
+    )
+    clock = FakeClock()
+    long_name = "International Cloud Native & Distributed Systems Architecture Symposium 2027 " * 2
+    long_venue = "Hyderabad International Convention Centre Hall B & Exhibition Pavilion East Wing"
+
+    ticket = TicketDocumentData(
+        booking_reference="BKG-UNICODE01",
+        event_code="UNI-2027",
+        event_name=long_name.strip(),
+        event_category="conference",
+        event_venue=long_venue,
+        event_datetime=clock.now() + timedelta(days=3),
+        customer_name="María ₹ Sharma — José",
+        ticket_quantity=4,
+        unit_price=Decimal("1499.00"),
+        total_price=Decimal("5996.00"),
+        currency="INR",
+        booked_at=clock.now(),
+        booking_status="confirmed",
+        qr_payload="http://localhost:5173/admin/verify?token=v1.abc.def",
+        event_image_bytes=None,
+    )
+
+    pdf_bytes = renderer.render(ticket)
+    reader = PdfReader(BytesIO(pdf_bytes))
+    extracted = "\n".join(page.extract_text() or "" for page in reader.pages)
+
+    assert "₹" in extracted
+    assert "María" in extracted
+    assert "BKG-UNICODE01" in extracted
+    assert len(reader.pages[0].images) == 1
+
+
+@pytest.mark.unit
+def test_ticket_service_encodes_canonical_verify_route_and_extracts_qr_url_tokens() -> None:
+    settings = build_test_settings()
+    clock = FakeClock()
+    booking_repo = FakeBookingRepository()
+    event_repo = FakeEventRepository()
+    user_repo = FakeUserRepository()
+    media_repo = FakeMediaRepository()
+    signer = HmacTicketSigner(settings=settings)
+    qr_gen = QrCodePngGenerator()
+    renderer = ReportLabTicketRenderer(app_name=settings.app_name, qr_generator=qr_gen)
+
+    owner_id = uuid4()
+    user_repo.add(
+        User(
+            id=owner_id,
+            name="Alice",
+            email="alice@example.com",
+            password_hash="stub",
+            role="user",
+            is_active=True,
+            created_at=clock.now(),
+            updated_at=clock.now(),
+        )
+    )
+    event = Event(
+        id=uuid4(),
+        event_code="QR-CANON-01",
+        name="Canonical QR Event",
+        description=None,
+        venue="Auditorium",
+        category="conference",
+        event_datetime=clock.now() + timedelta(days=5),
+        ticket_price=Decimal("500.00"),
+        total_capacity=50,
+        seats_available=48,
+        media_id=None,
+        created_by=uuid4(),
+        created_at=clock.now(),
+        updated_at=clock.now(),
+        deleted_at=None,
+    )
+    event_repo.add(event)
+    booking = Booking(
+        id=uuid4(),
+        booking_reference="BKG-CANON0001",
+        user_id=owner_id,
+        event_id=event.id,
+        tickets=2,
+        unit_price=Decimal("500.00"),
+        total_price=Decimal("1000.00"),
+        currency="INR",
+        status=BookingStatus.CONFIRMED.value,
+        booked_at=clock.now(),
+        cancelled_at=None,
+        created_at=clock.now(),
+        updated_at=clock.now(),
+    )
+    booking_repo.add(booking)
+
+    service = TicketService(
+        booking_repository=booking_repo,
+        event_repository=event_repo,
+        user_repository=user_repo,
+        media_repository=media_repo,
+        media_storage=None,
+        ticket_signer=signer,
+        pdf_renderer=renderer,
+        clock=clock,
+        settings=settings,
+    )
+
+    _, pdf_bytes = service.generate_ticket_pdf(booking_id=booking.id, user_id=owner_id)
+    signed_token = signer.sign(booking.id)
+    expected_qr_url = f"{settings.frontend_base_url}/admin/verify?token={signed_token}"
+    expected_qr_pixels = list(
+        Image.open(BytesIO(qr_gen.generate(expected_qr_url))).convert("L").getdata()
+    )
+
+    extracted_qr = PdfReader(BytesIO(pdf_bytes)).pages[0].images[-1]
+    actual_qr_pixels = list(Image.open(BytesIO(extracted_qr.data)).convert("L").getdata())
+    assert actual_qr_pixels == expected_qr_pixels
+
+    verified_from_url = service.verify_ticket_token(expected_qr_url)
+    assert verified_from_url.is_valid is True
+    assert verified_from_url.booking_reference == "BKG-CANON0001"

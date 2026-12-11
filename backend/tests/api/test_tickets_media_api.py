@@ -268,3 +268,127 @@ def test_media_upload_delivery_and_ticket_pdf_verification_flow(tmp_path: Path) 
         assert verified_after.status_code == 200
         assert verified_after.json()["data"]["is_valid"] is False
         assert verified_after.json()["data"]["verification_status"] == "cancelled"
+
+
+@pytest.mark.api
+@pytest.mark.security
+def test_welcome_and_idempotent_booking_emails_and_media_replacement_flow(tmp_path: Path) -> None:
+    from app.infrastructure.email.fake_sender import FakeEmailSender
+    from app.infrastructure.email.template_renderer import JinjaEmailTemplateRenderer
+    from app.modules.notifications.service import NotificationService
+
+    client, alice_token, _, admin_token, event, signer = _setup_media_ticket_client(tmp_path)
+    alice_headers = {"Authorization": f"Bearer {alice_token}"}
+    admin_headers = {"Authorization": f"Bearer {admin_token}"}
+
+    sender = FakeEmailSender()
+    client.app.state.notification_service = NotificationService(  # type: ignore[attr-defined]
+        settings=build_test_settings(email_enabled=True, email_backend="fake"),
+        sender=sender,
+        renderer=JinjaEmailTemplateRenderer(),
+    )
+
+    with client:
+        # Registration welcome email (duplicate fails -> no extra email)
+        reg_ok = client.post(
+            "/api/auth/register",
+            json={
+                "name": "Neha",
+                "email": "neha.verify@example.com",
+                "password": "VerySecurePassword123!",
+            },
+        )
+        assert reg_ok.status_code == 201
+        assert client.post(
+            "/api/auth/register",
+            json={
+                "name": "Neha",
+                "email": "neha.verify@example.com",
+                "password": "VerySecurePassword123!",
+            },
+        ).status_code == 409
+        assert len(sender.sent_messages) == 1
+        assert "Welcome" in sender.sent_messages[0].subject
+
+        # Failed booking sends no email; idempotent replay sends confirmation only once
+        assert (
+            client.post(
+                f"/api/events/{event.id}/book",
+                headers=alice_headers,
+                json={"tickets": 999},
+            ).status_code
+            == 409
+        )
+        assert len(sender.sent_messages) == 1
+
+        idem_headers = {**alice_headers, "Idempotency-Key": "booking-idem-email-1"}
+        first_book = client.post(
+            f"/api/events/{event.id}/book",
+            headers=idem_headers,
+            json={"tickets": 2},
+        )
+        second_book = client.post(
+            f"/api/events/{event.id}/book",
+            headers=idem_headers,
+            json={"tickets": 2},
+        )
+        assert first_book.status_code == 201
+        assert second_book.status_code == 201
+        assert first_book.json()["data"]["id"] == second_book.json()["data"]["id"]
+        assert len(sender.sent_messages) == 2  # Exactly one booking confirmation added
+
+        # Image replacement attaches new media and hides replaced media from non-admin access
+        up1 = client.post(
+            "/api/uploads/event-images",
+            headers=admin_headers,
+            files={"file": ("first.jpg", _jpeg_bytes(), "image/jpeg")},
+        ).json()["data"]["media_id"]
+        up2 = client.post(
+            "/api/uploads/event-images",
+            headers=admin_headers,
+            files={"file": ("second.jpg", _jpeg_bytes(), "image/jpeg")},
+        ).json()["data"]["media_id"]
+
+        client.put(
+            f"/api/events/{event.id}",
+            headers=admin_headers,
+            json={
+                "event_code": event.event_code,
+                "name": event.name,
+                "description": event.description,
+                "venue": event.venue,
+                "category": event.category,
+                "event_datetime": event.event_datetime.isoformat(),
+                "ticket_price": "750.00",
+                "media_id": up1,
+            },
+        )
+        assert client.get(f"/api/media/events/{up1}/thumbnail").status_code == 200
+
+        client.put(
+            f"/api/events/{event.id}",
+            headers=admin_headers,
+            json={
+                "event_code": event.event_code,
+                "name": event.name,
+                "description": event.description,
+                "venue": event.venue,
+                "category": event.category,
+                "event_datetime": event.event_datetime.isoformat(),
+                "ticket_price": "750.00",
+                "media_id": up2,
+            },
+        )
+        assert client.get(f"/api/media/events/{up1}/cover").status_code == 404
+        assert client.get(f"/api/media/events/{up2}/cover").status_code == 200
+
+        # Canonical signed QR verification URL works via POST /api/tickets/verify
+        booking_id = first_book.json()["data"]["id"]
+        token = signer.sign(booking_id)
+        verified_url = client.post(
+            "/api/tickets/verify",
+            headers=admin_headers,
+            json={"token": f"http://localhost:5173/admin/verify?token={token}"},
+        )
+        assert verified_url.status_code == 200
+        assert verified_url.json()["data"]["is_valid"] is True
