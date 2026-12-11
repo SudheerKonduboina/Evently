@@ -1,7 +1,12 @@
 import { AxiosError, AxiosHeaders } from "axios";
 import { describe, expect, it } from "vitest";
 
-import { AppApiError, normalizeApiError, sanitizeReturnPath } from "../../utils/errors";
+import {
+  AppApiError,
+  normalizeApiError,
+  normalizeApiErrorAsync,
+  sanitizeReturnPath,
+} from "../../utils/errors";
 
 describe("normalizeApiError", () => {
   it("extracts standardized FastAPI error envelopes", () => {
@@ -61,5 +66,49 @@ describe("sanitizeReturnPath", () => {
     expect(sanitizeReturnPath("https://evil.com")).toBe("/events");
     expect(sanitizeReturnPath("//evil.com/phish")).toBe("/events");
     expect(sanitizeReturnPath(null)).toBe("/events");
+  });
+});
+
+describe("normalizeApiErrorAsync", () => {
+  it("decodes JSON envelopes from string, ArrayBuffer, and fallback payloads", async () => {
+    const jsonText = JSON.stringify({
+      success: false,
+      error: {
+        code: "TICKET_NOT_AVAILABLE",
+        message: "Cancelled bookings cannot be downloaded.",
+        details: [],
+      },
+    });
+    const encodedBuffer = new TextEncoder().encode(jsonText).buffer;
+
+    const strError = new AxiosError("Conflict", "ERR_BAD_REQUEST", undefined, undefined, {
+      status: 409,
+      statusText: "Conflict",
+      headers: {},
+      config: { headers: new AxiosHeaders() },
+      data: jsonText,
+    });
+    const bufError = new AxiosError("Conflict", "ERR_BAD_REQUEST", undefined, undefined, {
+      status: 409,
+      statusText: "Conflict",
+      headers: {},
+      config: { headers: new AxiosHeaders() },
+      data: encodedBuffer,
+    });
+    const invalidJsonError = new AxiosError("Bad Gateway", "ERR_BAD_RESPONSE", undefined, undefined, {
+      status: 502,
+      statusText: "Bad Gateway",
+      headers: {},
+      config: { headers: new AxiosHeaders() },
+      data: "not-json",
+    });
+
+    const decodedStr = await normalizeApiErrorAsync(strError);
+    const decodedBuf = await normalizeApiErrorAsync(bufError);
+    const decodedFallback = await normalizeApiErrorAsync(invalidJsonError);
+
+    expect(decodedStr.message).toBe("Cancelled bookings cannot be downloaded.");
+    expect(decodedBuf.code).toBe("TICKET_NOT_AVAILABLE");
+    expect(decodedFallback.code).toBe("HTTP_502");
   });
 });

@@ -1,4 +1,5 @@
 import { apiClient } from "../../../services/apiClient";
+import { useAuthStore } from "../../../stores/auth.store";
 import type { ApiSuccessResponse, PaginationMeta } from "../../../types/api";
 import type {
   BookingItem,
@@ -6,6 +7,7 @@ import type {
   CancelBookingResult,
   TicketVerificationResult,
 } from "../../../types/booking";
+import { AppApiError } from "../../../utils/errors";
 
 export interface PaginatedBookings {
   items: BookingItem[];
@@ -27,9 +29,10 @@ export async function createBooking(
   const response = await apiClient.post<ApiSuccessResponse<BookingItem>>(
     `/events/${encodeURIComponent(eventId)}/book`,
     { tickets },
-    idempotencyKey
-      ? { headers: { "Idempotency-Key": idempotencyKey } }
-      : undefined,
+    {
+      timeout: 15_000,
+      ...(idempotencyKey ? { headers: { "Idempotency-Key": idempotencyKey } } : {}),
+    },
   );
   return response.data.data;
 }
@@ -86,30 +89,58 @@ export async function downloadBookingTicketPdf(
   bookingId: string,
   bookingReference: string,
 ): Promise<void> {
-  const response = await apiClient.get<Blob>(
-    `/bookings/${encodeURIComponent(bookingId)}/ticket`,
-    {
-      responseType: "blob",
-      headers: { Accept: "application/pdf" },
-    },
-  );
+  const epochAtStart = useAuthStore.getState().sessionEpoch;
+  const controller = new AbortController();
 
-  const blob =
-    response.data instanceof Blob
-      ? response.data
-      : new Blob([response.data], { type: "application/pdf" });
+  const unsubscribe = useAuthStore.subscribe((state) => {
+    if (state.sessionEpoch !== epochAtStart) {
+      controller.abort();
+    }
+  });
 
-  const objectUrl = URL.createObjectURL(blob);
   try {
-    const safeRef = bookingReference.replace(/[^A-Za-z0-9_-]/g, "_");
-    const link = document.createElement("a");
-    link.href = objectUrl;
-    link.download = `evently-ticket-${safeRef}.pdf`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
+    const response = await apiClient.get<Blob>(
+      `/bookings/${encodeURIComponent(bookingId)}/ticket`,
+      {
+        responseType: "blob",
+        timeout: 30_000,
+        signal: controller.signal,
+        headers: { Accept: "application/pdf" },
+      },
+    );
+
+    // Discard late binary downloads if the user logged out or switched accounts mid-flight.
+    if (useAuthStore.getState().sessionEpoch !== epochAtStart) {
+      return;
+    }
+
+    const contentType = String(response.headers["content-type"] ?? "");
+    if (contentType && !contentType.includes("application/pdf")) {
+      throw new AppApiError({
+        code: "INVALID_TICKET_RESPONSE",
+        message: "Received an unexpected ticket response format.",
+      });
+    }
+
+    const blob =
+      response.data instanceof Blob
+        ? response.data
+        : new Blob([response.data], { type: "application/pdf" });
+
+    const objectUrl = URL.createObjectURL(blob);
+    try {
+      const safeRef = bookingReference.replace(/[^A-Za-z0-9_-]/g, "_");
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = `evently-ticket-${safeRef}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
   } finally {
-    URL.revokeObjectURL(objectUrl);
+    unsubscribe();
   }
 }
 

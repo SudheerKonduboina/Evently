@@ -129,13 +129,24 @@ export async function addEventSeats(
   return response.data.data;
 }
 
-export async function uploadEventImage(file: File): Promise<MediaUploadResult> {
+export async function uploadEventImage(
+  file: File,
+  onProgress?: (percentage: number) => void,
+): Promise<MediaUploadResult> {
   const formData = new FormData();
   formData.append("file", file);
 
   const response = await apiClient.post<ApiSuccessResponse<MediaUploadResult>>(
     "/uploads/event-images",
     formData,
+    {
+      timeout: 30_000,
+      onUploadProgress: (progressEvent) => {
+        if (progressEvent.total && onProgress) {
+          onProgress(Math.min(100, Math.round((progressEvent.loaded / progressEvent.total) * 100)));
+        }
+      },
+    },
   );
   return response.data.data;
 }

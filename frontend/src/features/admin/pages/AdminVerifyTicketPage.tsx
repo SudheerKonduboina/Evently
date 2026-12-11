@@ -1,39 +1,83 @@
 import { CheckCircle2, QrCode, XCircle } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useSearchParams } from "react-router-dom";
 
 import { Alert } from "../../../components/feedback/Alert";
 import { PageHeader } from "../../../components/feedback/PageHeader";
 import { Button } from "../../../components/ui/Button";
 import { Card } from "../../../components/ui/Card";
 import { Input } from "../../../components/ui/Input";
+import { useAuthStore } from "../../../stores/auth.store";
 import type { TicketVerificationResult } from "../../../types/booking";
 import { normalizeApiError } from "../../../utils/errors";
 import { formatEventDateTime } from "../../../utils/formatters";
 import { verifyTicketToken } from "../../bookings/services/bookings.service";
 
 export function AdminVerifyTicketPage() {
-  const [token, setToken] = useState("");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialQueryToken = searchParams.get("token")?.trim() ?? "";
+
+  const [token, setToken] = useState(initialQueryToken);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isVerifying, setIsVerifying] = useState(false);
   const [result, setResult] = useState<TicketVerificationResult | null>(null);
+  const requestSeqRef = useRef(0);
 
-  const handleSubmit = async (event: FormEvent) => {
-    event.preventDefault();
-    const trimmed = token.trim();
+  const runVerification = useCallback(async (rawToken: string) => {
+    const trimmed = rawToken.trim();
     if (!trimmed) {
       setErrorMessage("Paste or scan a QR ticket token to verify.");
       return;
     }
 
+    const requestId = ++requestSeqRef.current;
+    const epochAtStart = useAuthStore.getState().sessionEpoch;
     setErrorMessage(null);
     setIsVerifying(true);
     try {
       const response = await verifyTicketToken(trimmed);
+      if (
+        requestId !== requestSeqRef.current ||
+        useAuthStore.getState().sessionEpoch !== epochAtStart
+      ) {
+        return;
+      }
       setResult(response);
     } catch (error) {
+      if (
+        requestId !== requestSeqRef.current ||
+        useAuthStore.getState().sessionEpoch !== epochAtStart
+      ) {
+        return;
+      }
       setErrorMessage(normalizeApiError(error).message);
     } finally {
-      setIsVerifying(false);
+      if (requestId === requestSeqRef.current) {
+        setIsVerifying(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (initialQueryToken) {
+      void runVerification(initialQueryToken);
+    }
+  }, [initialQueryToken, runVerification]);
+
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    await runVerification(token);
+  };
+
+  const handleClear = () => {
+    requestSeqRef.current += 1;
+    setToken("");
+    setResult(null);
+    setErrorMessage(null);
+    if (searchParams.has("token")) {
+      const next = new URLSearchParams(searchParams);
+      next.delete("token");
+      setSearchParams(next, { replace: true });
     }
   };
 
@@ -50,7 +94,7 @@ export function AdminVerifyTicketPage() {
 
           <Input
             label="QR ticket token"
-            placeholder="Paste HMAC-signed ticket token..."
+            placeholder="Paste HMAC-signed ticket token or scanned verification URL..."
             required
             value={token}
             onChange={(e) => {
@@ -59,18 +103,28 @@ export function AdminVerifyTicketPage() {
             }}
           />
 
-          <Button
-            type="submit"
-            isLoading={isVerifying}
-            loadingText="Verifying..."
-            leftIcon={<QrCode className="h-4 w-4" aria-hidden="true" />}
-          >
-            Verify ticket
-          </Button>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              type="submit"
+              isLoading={isVerifying}
+              loadingText="Verifying..."
+              leftIcon={<QrCode className="h-4 w-4" aria-hidden="true" />}
+            >
+              Verify ticket
+            </Button>
+
+            {token || result || errorMessage ? (
+              <Button variant="outline" onClick={handleClear}>
+                Clear
+              </Button>
+            ) : null}
+          </div>
         </form>
 
         {result ? (
           <div
+            role="status"
+            aria-live="polite"
             className={`mt-6 rounded-xl border p-5 ${
               result.is_valid
                 ? "border-green-200 bg-green-50 text-green-900"

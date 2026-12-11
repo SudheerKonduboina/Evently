@@ -1,5 +1,5 @@
 import { ArrowLeft, Calendar, MapPin, Ticket, Users } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
 import { Alert } from "../../../components/feedback/Alert";
@@ -9,6 +9,7 @@ import { Button } from "../../../components/ui/Button";
 import { Card } from "../../../components/ui/Card";
 import { Skeleton } from "../../../components/ui/Skeleton";
 import { ROUTES } from "../../../routes/paths";
+import { useAuthStore } from "../../../stores/auth.store";
 import type { EventItem } from "../../../types/event";
 import { normalizeApiError } from "../../../utils/errors";
 import {
@@ -27,6 +28,8 @@ export function EventDetailsPage() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [imageError, setImageError] = useState(false);
   const [bookingDialogOpen, setBookingDialogOpen] = useState(false);
+  const requestSeqRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   const loadEvent = useCallback(
     async (options?: { silent?: boolean }) => {
@@ -36,20 +39,41 @@ export function EventDetailsPage() {
         return;
       }
 
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      const requestId = ++requestSeqRef.current;
+      const epochAtStart = useAuthStore.getState().sessionEpoch;
+
       const silent = options?.silent ?? false;
       if (!silent) {
         setIsLoading(true);
         setErrorMessage(null);
       }
       try {
-        const data = await getEventById(eventId);
+        const data = await getEventById(eventId, controller.signal);
+        if (
+          controller.signal.aborted ||
+          requestId !== requestSeqRef.current ||
+          useAuthStore.getState().sessionEpoch !== epochAtStart
+        ) {
+          return;
+        }
         setEvent(data);
+        setImageError(false);
       } catch (error) {
+        if (
+          controller.signal.aborted ||
+          requestId !== requestSeqRef.current ||
+          useAuthStore.getState().sessionEpoch !== epochAtStart
+        ) {
+          return;
+        }
         if (!silent) {
           setErrorMessage(normalizeApiError(error).message);
         }
       } finally {
-        if (!silent) {
+        if (requestId === requestSeqRef.current && !silent) {
           setIsLoading(false);
         }
       }
@@ -59,6 +83,9 @@ export function EventDetailsPage() {
 
   useEffect(() => {
     void loadEvent();
+    return () => {
+      abortControllerRef.current?.abort();
+    };
   }, [loadEvent]);
 
   if (isLoading) {

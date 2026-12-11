@@ -23,6 +23,10 @@ export class AppErrorBoundary extends Component<Props, State> {
     }
   }
 
+  private handleRetry = (): void => {
+    this.setState({ hasError: false });
+  };
+
   private handleReload = (): void => {
     this.setState({ hasError: false });
     window.location.assign("/");
@@ -40,8 +44,11 @@ export class AppErrorBoundary extends Component<Props, State> {
               An unexpected error occurred while rendering this view. No unsaved
               changes were submitted.
             </p>
-            <div className="mt-6">
-              <Button onClick={this.handleReload}>Return to home</Button>
+            <div className="mt-6 flex flex-wrap justify-center gap-3">
+              <Button onClick={this.handleRetry}>Try Again</Button>
+              <Button variant="outline" onClick={this.handleReload}>
+                Return to home
+              </Button>
             </div>
           </div>
         </main>

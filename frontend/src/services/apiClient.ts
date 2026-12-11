@@ -2,7 +2,7 @@ import axios, { type InternalAxiosRequestConfig } from "axios";
 
 import { envConfig } from "../config/env";
 import { useAuthStore } from "../stores/auth.store";
-import { normalizeApiError } from "../utils/errors";
+import { normalizeApiErrorAsync } from "../utils/errors";
 
 interface RetryableRequestConfig extends InternalAxiosRequestConfig {
   _retriedAfterRefresh?: boolean;
@@ -50,7 +50,7 @@ apiClient.interceptors.response.use(
   (response) => response,
   async (error: unknown) => {
     if (!axios.isAxiosError(error)) {
-      return Promise.reject(normalizeApiError(error));
+      return Promise.reject(await normalizeApiErrorAsync(error));
     }
 
     const config = error.config as RetryableRequestConfig | undefined;
@@ -73,6 +73,6 @@ apiClient.interceptors.response.use(
       }
     }
 
-    return Promise.reject(normalizeApiError(error));
+    return Promise.reject(await normalizeApiErrorAsync(error));
   },
 );

@@ -5,6 +5,7 @@ import { envConfig } from "../config/env";
 import type { ApiSuccessResponse } from "../types/api";
 import type { AuthTokenPayload, SessionStatus, UserPublic } from "../types/auth";
 import { normalizeApiError } from "../utils/errors";
+import { useUiStore } from "./ui.store";
 
 const authHttp = axios.create({
   baseURL: envConfig.apiBaseUrl,
@@ -49,6 +50,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   resetAuth: () => {
     inFlightRefresh = null;
+    useUiStore.getState().clearToasts();
     set((state) => ({
       status: "unauthenticated",
       user: null,
@@ -123,6 +125,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   logout: async () => {
     const token = get().accessToken;
     inFlightRefresh = null;
+    useUiStore.getState().clearToasts();
     set((state) => ({
       status: "unauthenticated",
       user: null,

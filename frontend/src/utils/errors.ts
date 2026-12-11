@@ -102,6 +102,58 @@ export function normalizeApiError(error: unknown): AppApiError {
   });
 }
 
+async function readErrorPayloadText(data: unknown): Promise<string | null> {
+  if (typeof data === "string") {
+    return data;
+  }
+  const tag = Object.prototype.toString.call(data);
+  if (tag === "[object ArrayBuffer]" || data instanceof ArrayBuffer) {
+    return new TextDecoder().decode(data as ArrayBuffer);
+  }
+  if (ArrayBuffer.isView(data)) {
+    return new TextDecoder().decode(data);
+  }
+  if (tag === "[object Blob]" || (typeof Blob !== "undefined" && data instanceof Blob)) {
+    const blob = data as Blob;
+    if (typeof blob.text === "function") {
+      return blob.text();
+    }
+    if (typeof FileReader !== "undefined") {
+      return new Promise<string | null>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : null);
+        reader.onerror = () => resolve(null);
+        reader.readAsText(blob);
+      });
+    }
+  }
+  return null;
+}
+
+export async function normalizeApiErrorAsync(error: unknown): Promise<AppApiError> {
+  if (axios.isAxiosError(error) && error.response) {
+    const status = error.response.status;
+    try {
+      const rawText = await readErrorPayloadText(error.response.data);
+      if (rawText) {
+        const parsed: unknown = JSON.parse(rawText);
+        if (isApiErrorEnvelope(parsed)) {
+          return new AppApiError({
+            status,
+            code: parsed.error.code || "API_ERROR",
+            message: parsed.error.message || "Request could not be completed.",
+            details: Array.isArray(parsed.error.details) ? parsed.error.details : [],
+            requestId: parsed.error.request_id ?? null,
+          });
+        }
+      }
+    } catch {
+      // Fall through to standard error normalization if blob payload is not JSON.
+    }
+  }
+  return normalizeApiError(error);
+}
+
 export function sanitizeReturnPath(rawPath: string | null | undefined, fallback = "/events"): string {
   if (!rawPath) {
     return fallback;

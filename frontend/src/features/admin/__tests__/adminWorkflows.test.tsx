@@ -239,6 +239,7 @@ describe("Administrator event management and QR verification", () => {
   });
 
   it("auto-verifies signed QR token from URL query param on mount", async () => {
+    const user = userEvent.setup();
     server.use(
       http.post(`${TEST_API_BASE}/tickets/verify`, async ({ request }) => {
         const body = (await request.json()) as { token: string };
@@ -271,5 +272,8 @@ describe("Administrator event management and QR verification", () => {
 
     expect(await screen.findByText(/Valid ticket/i)).toBeInTheDocument();
     expect(screen.getByText("BK-AUTO-9999")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Clear/i }));
+    expect(screen.queryByText("BK-AUTO-9999")).not.toBeInTheDocument();
   });
 });

@@ -62,6 +62,7 @@ export function AdminEventFormPage({ mode }: AdminEventFormPageProps) {
   const [existingMediaUrl, setExistingMediaUrl] = useState<string | null>(null);
   const [previewObjectUrl, setPreviewObjectUrl] = useState<string | null>(null);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
 
   const [validationError, setValidationError] = useState<string | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
@@ -133,9 +134,10 @@ export function AdminEventFormPage({ mode }: AdminEventFormPageProps) {
     setPreviewObjectUrl(nextPreview);
     setServerError(null);
     setIsUploadingImage(true);
+    setUploadProgress(0);
 
     try {
-      const uploaded = await uploadEventImage(file);
+      const uploaded = await uploadEventImage(file, (pct) => setUploadProgress(pct));
       setMediaId(uploaded.media_id);
       setExistingMediaUrl(resolveMediaUrl(uploaded.image_url));
       addToast({ kind: "success", title: "Event image uploaded" });
@@ -145,6 +147,7 @@ export function AdminEventFormPage({ mode }: AdminEventFormPageProps) {
       setPreviewObjectUrl(null);
     } finally {
       setIsUploadingImage(false);
+      setUploadProgress(null);
     }
   };
 
@@ -358,7 +361,13 @@ export function AdminEventFormPage({ mode }: AdminEventFormPageProps) {
               <div className="flex items-center gap-2">
                 <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-800 hover:bg-slate-50">
                   <ImagePlus className="h-4 w-4" aria-hidden="true" />
-                  <span>{isUploadingImage ? "Uploading..." : "Upload image"}</span>
+                  <span>
+                    {isUploadingImage
+                      ? uploadProgress !== null && uploadProgress < 100
+                        ? `Uploading ${uploadProgress}%...`
+                        : "Processing image..."
+                      : "Upload image"}
+                  </span>
                   <input
                     type="file"
                     accept="image/jpeg,image/png,image/webp"
