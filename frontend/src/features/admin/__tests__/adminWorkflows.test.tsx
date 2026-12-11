@@ -232,5 +232,44 @@ describe("Administrator event management and QR verification", () => {
     await user.click(screen.getByRole("button", { name: /Verify ticket/i }));
 
     expect(await screen.findByText(/Invalid or tampered QR ticket signature/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Clear/i }));
+    expect(tokenInput).toHaveValue("");
+    expect(screen.queryByText(/Invalid or tampered QR ticket signature/i)).not.toBeInTheDocument();
+  });
+
+  it("auto-verifies signed QR token from URL query param on mount", async () => {
+    server.use(
+      http.post(`${TEST_API_BASE}/tickets/verify`, async ({ request }) => {
+        const body = (await request.json()) as { token: string };
+        expect(body.token).toContain("v1.auto.sig");
+        return HttpResponse.json({
+          success: true,
+          message: null,
+          data: {
+            is_valid: true,
+            verification_status: "confirmed",
+            booking_reference: "BK-AUTO-9999",
+            event_name: "Cloud Native Summit India",
+            ticket_quantity: 2,
+            event_datetime: "2027-05-20T04:30:00Z",
+            verified_at: "2026-12-11T12:00:00Z",
+            message: null,
+          },
+          meta: null,
+        });
+      }),
+    );
+
+    render(
+      <MemoryRouter initialEntries={["/admin/verify?token=v1.auto.sig"]}>
+        <Routes>
+          <Route path="/admin/verify" element={<AdminVerifyTicketPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText(/Valid ticket/i)).toBeInTheDocument();
+    expect(screen.getByText("BK-AUTO-9999")).toBeInTheDocument();
   });
 });

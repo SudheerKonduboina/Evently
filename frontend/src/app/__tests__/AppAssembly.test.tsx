@@ -1,8 +1,8 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { createMemoryRouter, MemoryRouter, Route, Routes, RouterProvider } from "react-router-dom";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "../App";
 import { routeConfig } from "../router";
@@ -10,12 +10,14 @@ import { fetchCurrentUser } from "../../features/auth/services/auth.service";
 import { AdminDashboardPage } from "../../features/admin/pages/AdminDashboardPage";
 import { AdminEventFormPage } from "../../features/admin/pages/AdminEventFormPage";
 import { BookingDetailsPage } from "../../features/bookings/pages/BookingDetailsPage";
+import { AppErrorBoundary } from "../../components/feedback/AppErrorBoundary";
 import { CustomerLayout } from "../../layouts/CustomerLayout";
 import { AdminLayout } from "../../layouts/AdminLayout";
 import { ForbiddenPage } from "../../pages/ForbiddenPage";
 import { NotFoundPage } from "../../pages/NotFoundPage";
 import { SessionInitializer } from "../../routes/RouteGuards";
 import { useAuthStore } from "../../stores/auth.store";
+import { useUiStore } from "../../stores/ui.store";
 import {
   mockBookingsList,
   mockEventsList,
@@ -299,5 +301,63 @@ describe("Application assembly, layouts, secondary pages, and image upload", () 
       </MemoryRouter>,
     );
     expect(screen.getByText("Access denied")).toBeInTheDocument();
+  });
+
+  it("supports OfflineBanner transitions, Try Again boundary recovery, and clears UI toasts on logout", async () => {
+    const user = userEvent.setup();
+    useAuthStore.getState().setSession({
+      access_token: "cust-jwt",
+      token_type: "bearer",
+      expires_in: 900,
+      user: mockUserCustomer,
+    });
+    useUiStore.getState().addToast({ kind: "error", title: "Previous session warning" });
+
+    // Trigger logout and ensure private toasts and persistent storage remain clean
+    await useAuthStore.getState().logout();
+    expect(useUiStore.getState().toasts).toHaveLength(0);
+    expect(localStorage.length).toBe(0);
+    expect(sessionStorage.length).toBe(0);
+
+    // Trigger AppErrorBoundary Try Again without forced window reload
+    let shouldThrow = true;
+    function FlakyView() {
+      if (shouldThrow) {
+        throw new Error("Rendered crash");
+      }
+      return <div>Recovered view content</div>;
+    }
+    const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    render(
+      <AppErrorBoundary>
+        <FlakyView />
+      </AppErrorBoundary>,
+    );
+    expect(await screen.findByText(/Something went wrong/i)).toBeInTheDocument();
+    shouldThrow = false;
+    await user.click(screen.getByRole("button", { name: /Try Again/i }));
+    expect(await screen.findByText("Recovered view content")).toBeInTheDocument();
+    consoleSpy.mockRestore();
+
+    // Verify browser offline banner inside App
+    const originalOnLine = navigator.onLine;
+    Object.defineProperty(window.navigator, "onLine", { value: true, configurable: true });
+    render(<App />);
+    act(() => {
+      Object.defineProperty(window.navigator, "onLine", { value: false, configurable: true });
+      window.dispatchEvent(new Event("offline"));
+    });
+    expect(await screen.findByText(/Connection unavailable/i)).toBeInTheDocument();
+    act(() => {
+      Object.defineProperty(window.navigator, "onLine", { value: true, configurable: true });
+      window.dispatchEvent(new Event("online"));
+    });
+    await waitFor(() => {
+      expect(screen.queryByText(/Connection unavailable/i)).not.toBeInTheDocument();
+    });
+    Object.defineProperty(window.navigator, "onLine", {
+      value: originalOnLine,
+      configurable: true,
+    });
   });
 });

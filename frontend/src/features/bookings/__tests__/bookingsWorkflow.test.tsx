@@ -6,7 +6,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BookEventDialog } from "../components/BookEventDialog";
 import { MyBookingsPage } from "../pages/MyBookingsPage";
+import { downloadBookingTicketPdf } from "../services/bookings.service";
+import { ToastContainer } from "../../../components/feedback/ToastContainer";
 import { useAuthStore } from "../../../stores/auth.store";
+import { useUiStore } from "../../../stores/ui.store";
 import {
   mockBookingsList,
   mockEventsList,
@@ -259,5 +262,78 @@ describe("Booking workflow, confirmation, cancellation, and PDF ticket download"
     expect(observedKeys).toHaveLength(2);
     expect(observedKeys[0]).toBeTruthy();
     expect(observedKeys[1]).toBe(observedKeys[0]);
+  });
+
+  it("decodes JSON Blob errors on 409 PDF failure and discards delayed PDF downloads after logout", async () => {
+    const user = userEvent.setup();
+    useUiStore.getState().clearToasts();
+    const createObjectUrlSpy = vi
+      .spyOn(URL, "createObjectURL")
+      .mockReturnValue("blob:http://localhost/should-not-download");
+
+    server.use(
+      http.get(`${TEST_API_BASE}/bookings/${mockBookingsList[0]!.id}/ticket`, () => {
+        return HttpResponse.json(
+          {
+            success: false,
+            error: {
+              code: "TICKET_NOT_AVAILABLE",
+              message: "Ticket PDF is only available for confirmed bookings.",
+              details: [],
+            },
+          },
+          { status: 409 },
+        );
+      }),
+    );
+
+    render(
+      <MemoryRouter initialEntries={["/bookings"]}>
+        <Routes>
+          <Route
+            path="/bookings"
+            element={
+              <>
+                <MyBookingsPage />
+                <ToastContainer />
+              </>
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await user.click(await screen.findByRole("button", { name: /Download ticket/i }));
+    expect(
+      await screen.findByText("Ticket PDF is only available for confirmed bookings."),
+    ).toBeInTheDocument();
+    expect(createObjectUrlSpy).not.toHaveBeenCalled();
+
+    // Delayed PDF response arriving after logout must never initiate a download
+    let resolvePdf!: () => void;
+    const delayedPdf = new Promise<void>((resolve) => {
+      resolvePdf = resolve;
+    });
+    server.use(
+      http.get(`${TEST_API_BASE}/bookings/${mockBookingsList[0]!.id}/ticket`, async () => {
+        await delayedPdf;
+        return new HttpResponse(new Blob(["%PDF-1.4 delayed"], { type: "application/pdf" }), {
+          status: 200,
+          headers: { "Content-Type": "application/pdf" },
+        });
+      }),
+    );
+
+    const downloadPromise = downloadBookingTicketPdf(
+      mockBookingsList[0]!.id,
+      mockBookingsList[0]!.booking_reference,
+    ).catch(() => undefined);
+
+    useAuthStore.getState().resetAuth();
+    resolvePdf();
+    await downloadPromise;
+
+    expect(createObjectUrlSpy).not.toHaveBeenCalled();
+    createObjectUrlSpy.mockRestore();
   });
 });

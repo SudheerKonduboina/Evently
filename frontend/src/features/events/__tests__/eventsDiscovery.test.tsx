@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { EventDetailsPage } from "../pages/EventDetailsPage";
@@ -324,5 +324,55 @@ describe("Events discovery, search filters, and details", () => {
       expect(latestUrl).toContain("category=conference");
       expect(latestUrl).toContain("min_price=1000");
     });
+  });
+
+  it("ignores obsolete EventDetailsPage responses when navigating rapidly between events", async () => {
+    let resolveSlow!: () => void;
+    const slowDeferred = new Promise<void>((resolve) => {
+      resolveSlow = resolve;
+    });
+
+    server.use(
+      http.get(`${TEST_API_BASE}/events/evt-slow`, async () => {
+        await slowDeferred;
+        return HttpResponse.json({
+          success: true,
+          message: null,
+          data: { ...mockEventsList[0]!, id: "evt-slow", name: "Slow Obsolete Event" },
+          meta: null,
+        });
+      }),
+      http.get(`${TEST_API_BASE}/events/evt-fast`, () => {
+        return HttpResponse.json({
+          success: true,
+          message: null,
+          data: { ...mockEventsList[0]!, id: "evt-fast", name: "Fast Target Summit" },
+          meta: null,
+        });
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={["/events/evt-slow"]}>
+        <nav>
+          <Link to="/events/evt-fast">Go to fast event</Link>
+        </nav>
+        <Routes>
+          <Route path="/events/:eventId" element={<EventDetailsPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole("link", { name: /Go to fast event/i }));
+    expect(await screen.findByText("Fast Target Summit")).toBeInTheDocument();
+
+    resolveSlow();
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText("Fast Target Summit")).toBeInTheDocument();
+    expect(screen.queryByText("Slow Obsolete Event")).not.toBeInTheDocument();
   });
 });
