@@ -220,4 +220,44 @@ describe("Booking workflow, confirmation, cancellation, and PDF ticket download"
     createObjectUrlSpy.mockRestore();
     revokeObjectUrlSpy.mockRestore();
   });
+
+  it("preserves Idempotency-Key and surfaces My Bookings recovery guidance after uncertain network failure", async () => {
+    const user = userEvent.setup();
+    const observedKeys: Array<string | null> = [];
+    let attempt = 0;
+
+    server.use(
+      http.post(`${TEST_API_BASE}/events/${mockEventsList[0]!.id}/book`, ({ request }) => {
+        attempt += 1;
+        observedKeys.push(request.headers.get("Idempotency-Key"));
+        if (attempt === 1) {
+          return HttpResponse.error();
+        }
+        return HttpResponse.json(
+          {
+            success: true,
+            message: "Booking confirmed successfully.",
+            data: mockBookingsList[0]!,
+            meta: null,
+          },
+          { status: 201 },
+        );
+      }),
+    );
+
+    render(
+      <MemoryRouter>
+        <BookEventDialog event={mockEventsList[0]!} isOpen onClose={vi.fn()} onBooked={vi.fn()} />
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole("button", { name: /Confirm booking/i }));
+    expect(await screen.findByText(/Check My Bookings before retrying/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Confirm booking/i }));
+    expect(await screen.findByText("Booking confirmed")).toBeInTheDocument();
+    expect(observedKeys).toHaveLength(2);
+    expect(observedKeys[0]).toBeTruthy();
+    expect(observedKeys[1]).toBe(observedKeys[0]);
+  });
 });
