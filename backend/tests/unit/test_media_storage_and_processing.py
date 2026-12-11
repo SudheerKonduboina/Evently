@@ -21,7 +21,12 @@ from app.infrastructure.storage.local_storage import InvalidStoragePathError, Lo
 from app.modules.media.models import MediaAsset
 from app.modules.media.service import MediaService
 from scripts.cleanup_orphan_media import cleanup_orphan_media
-from tests.factories.fakes import FakeClock, FakeMediaRepository, FakeUnitOfWork, build_test_settings
+from tests.factories.fakes import (
+    FakeClock,
+    FakeMediaRepository,
+    FakeUnitOfWork,
+    build_test_settings,
+)
 
 
 def _make_image_bytes(

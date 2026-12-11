@@ -1,0 +1,8 @@
+Hello {{ customer_name }},
+
+Your {{ application_name }} account has been created successfully.
+Discover upcoming events and manage your bookings here:
+{{ events_url }}
+
+Thank you,
+The {{ application_name }} Team

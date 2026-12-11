@@ -1,0 +1,17 @@
+Hello {{ customer_name }},
+
+Your reservation with {{ application_name }} has been confirmed.
+
+Booking Reference: {{ booking_reference }}
+Event: {{ event_name }} ({{ event_code }})
+Date & Time: {{ event_datetime_formatted }}
+Venue: {{ event_venue }}
+Tickets: {{ tickets }}
+Unit Price: {{ currency }} {{ unit_price_formatted }}
+Total Booking Value: {{ currency }} {{ total_price_formatted }}
+
+Sign in to your account to view your booking and download your ticket:
+{{ bookings_url }}
+
+Thank you,
+The {{ application_name }} Team

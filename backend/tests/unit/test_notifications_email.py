@@ -105,7 +105,9 @@ def test_smtp_email_sender_uses_starttls_and_timeout() -> None:
     sender = SmtpEmailSender(settings=settings)
     fake_sender = FakeEmailSender()
     renderer = JinjaEmailTemplateRenderer()
-    NotificationService(settings=settings, sender=fake_sender, renderer=renderer).send_welcome_email(
+    NotificationService(
+        settings=settings, sender=fake_sender, renderer=renderer
+    ).send_welcome_email(
         customer_name="Bob",
         recipient_email="bob@example.com",
     )

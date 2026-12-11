@@ -13,6 +13,10 @@ from app.core.request_context import Clock, UtcClock
 from app.database.engine import build_engine, check_database_connectivity
 from app.database.session import build_session_factory
 from app.exceptions.handlers import register_exception_handlers
+from app.infrastructure.email.console_sender import ConsoleEmailSender
+from app.infrastructure.email.fake_sender import FakeEmailSender
+from app.infrastructure.email.smtp_client import SmtpEmailSender
+from app.infrastructure.email.template_renderer import JinjaEmailTemplateRenderer
 from app.middleware.rate_limit import InMemoryRateLimiter
 from app.middleware.request_context import RequestContextMiddleware
 from app.middleware.request_size import RequestSizeLimitMiddleware
@@ -22,6 +26,9 @@ from app.modules.bookings.router import bookings_router, event_booking_router
 from app.modules.events.router import admin_router as admin_events_router
 from app.modules.events.router import router as events_router
 from app.modules.health.router import router as health_router
+from app.modules.media.router import media_router, uploads_router
+from app.modules.notifications.service import NotificationService
+from app.modules.tickets.router import bookings_ticket_router, tickets_verify_router
 
 logger = logging.getLogger("app.lifecycle")
 
@@ -32,9 +39,28 @@ def _register_routers(app: FastAPI) -> None:
     api_router.include_router(events_router)
     api_router.include_router(event_booking_router)
     api_router.include_router(bookings_router)
+    api_router.include_router(bookings_ticket_router)
+    api_router.include_router(tickets_verify_router)
+    api_router.include_router(uploads_router)
+    api_router.include_router(media_router)
     api_router.include_router(admin_events_router)
     api_router.include_router(health_router)
     app.include_router(api_router)
+
+
+def _build_notification_service(settings: Settings) -> NotificationService:
+    sender = (
+        SmtpEmailSender(settings=settings)
+        if settings.email_backend == "smtp"
+        else FakeEmailSender()
+        if settings.email_backend == "fake"
+        else ConsoleEmailSender()
+    )
+    return NotificationService(
+        settings=settings,
+        sender=sender,
+        renderer=JinjaEmailTemplateRenderer(),
+    )
 
 
 def _configure_middleware(app: FastAPI, settings: Settings) -> None:
@@ -111,6 +137,7 @@ def create_app(
     app.state.settings = resolved_settings
     app.state.clock = resolved_clock
     app.state.rate_limiter = InMemoryRateLimiter()
+    app.state.notification_service = _build_notification_service(resolved_settings)
 
     register_exception_handlers(app)
     _configure_middleware(app, resolved_settings)

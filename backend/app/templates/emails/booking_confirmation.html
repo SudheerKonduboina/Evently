@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block content %}
+  <p style="margin:0 0 8px;font-size:13px;font-weight:700;color:#15803D;text-transform:uppercase;">Confirmed Reservation</p>
+  <h1 style="margin:0 0 12px;font-size:22px;color:#0F172A;">You're booked for {{ event_name }}!</h1>
+  <p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#475569;">
+    Hello {{ customer_name }}, thank you for reserving with {{ application_name }}. Your reservation details are below.
+  </p>
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="8" style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;font-size:14px;">
+    <tr><td style="color:#475569;">Booking Reference</td><td style="font-weight:700;color:#0F172A;">{{ booking_reference }}</td></tr>
+    <tr><td style="color:#475569;">Event Code</td><td style="color:#0F172A;">{{ event_code }}</td></tr>
+    <tr><td style="color:#475569;">Date &amp; Time</td><td style="color:#0F172A;">{{ event_datetime_formatted }}</td></tr>
+    <tr><td style="color:#475569;">Venue</td><td style="color:#0F172A;">{{ event_venue }}</td></tr>
+    <tr><td style="color:#475569;">Tickets Reserved</td><td style="color:#0F172A;">{{ tickets }}</td></tr>
+    <tr><td style="color:#475569;">Unit Price</td><td style="color:#0F172A;">{{ currency }} {{ unit_price_formatted }}</td></tr>
+    <tr><td style="color:#475569;">Total Booking Value</td><td style="font-weight:700;color:#0F172A;">{{ currency }} {{ total_price_formatted }}</td></tr>
+  </table>
+  <p style="margin:24px 0 0;">
+    <a href="{{ bookings_url }}" style="display:inline-block;padding:12px 22px;background:#2563EB;color:#FFFFFF;text-decoration:none;border-radius:8px;font-weight:600;">
+      View booking &amp; download ticket
+    </a>
+  </p>
+{% endblock %}

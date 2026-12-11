@@ -55,7 +55,9 @@ def _jpeg_bytes() -> bytes:
     return buf.getvalue()
 
 
-def _setup_media_ticket_client(tmp_path: Path) -> tuple[TestClient, str, str, str, Event, HmacTicketSigner]:
+def _setup_media_ticket_client(
+    tmp_path: Path,
+) -> tuple[TestClient, str, str, str, Event, HmacTicketSigner]:
     settings = build_test_settings(media_root=tmp_path)
     clock = FakeClock()
     uow = FakeUnitOfWork()
@@ -208,12 +210,17 @@ def test_media_upload_delivery_and_ticket_pdf_verification_flow(tmp_path: Path) 
         media_id = media_data["media_id"]
         assert str(tmp_path) not in uploaded.text
 
-        cover_res = client.get(f"/api/media/events/{media_id}/cover")
+        # Unassociated media is restricted to admins until attached to an active event
+        assert client.get(f"/api/media/events/{media_id}/cover").status_code == 404
+        cover_res = client.get(
+            f"/api/media/events/{media_id}/cover",
+            headers=admin_headers,
+        )
         assert cover_res.status_code == 200
         assert cover_res.headers["content-type"] == "image/webp"
         assert cover_res.headers["x-content-type-options"] == "nosniff"
 
-        # Alice books tickets -> downloads PDF -> Bob/Admin blocked -> Admin verifies QR -> Alice cancels -> QR invalid
+        # Alice books tickets -> downloads PDF -> Bob/Admin blocked -> Admin verifies QR -> cancel
         booked = client.post(
             f"/api/events/{event.id}/book",
             headers=alice_headers,
@@ -230,12 +237,19 @@ def test_media_upload_delivery_and_ticket_pdf_verification_flow(tmp_path: Path) 
         reader = PdfReader(BytesIO(pdf_res.content))
         assert booking_ref in (reader.pages[0].extract_text() or "")
 
-        assert client.get(f"/api/bookings/{booking_id}/ticket", headers=bob_headers).status_code == 404
-        assert client.get(f"/api/bookings/{booking_id}/ticket", headers=admin_headers).status_code == 404
+        assert (
+            client.get(f"/api/bookings/{booking_id}/ticket", headers=bob_headers).status_code == 404
+        )
+        assert (
+            client.get(f"/api/bookings/{booking_id}/ticket", headers=admin_headers).status_code
+            == 404
+        )
 
         token = signer.sign(booked.json()["data"]["id"])
         assert (
-            client.post("/api/tickets/verify", headers=alice_headers, json={"token": token}).status_code
+            client.post(
+                "/api/tickets/verify", headers=alice_headers, json={"token": token}
+            ).status_code
             == 403
         )
         verified = client.post("/api/tickets/verify", headers=admin_headers, json={"token": token})
@@ -243,7 +257,10 @@ def test_media_upload_delivery_and_ticket_pdf_verification_flow(tmp_path: Path) 
         assert verified.json()["data"]["is_valid"] is True
 
         client.post(f"/api/bookings/{booking_id}/cancel", headers=alice_headers)
-        assert client.get(f"/api/bookings/{booking_id}/ticket", headers=alice_headers).status_code == 409
+        assert (
+            client.get(f"/api/bookings/{booking_id}/ticket", headers=alice_headers).status_code
+            == 409
+        )
 
         verified_after = client.post(
             "/api/tickets/verify", headers=admin_headers, json={"token": token}
