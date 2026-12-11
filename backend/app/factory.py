@@ -17,6 +17,7 @@ from app.middleware.rate_limit import InMemoryRateLimiter
 from app.middleware.request_context import RequestContextMiddleware
 from app.middleware.request_size import RequestSizeLimitMiddleware
 from app.middleware.security_headers import SecurityHeadersMiddleware
+from app.modules.auth.router import router as auth_router
 from app.modules.health.router import router as health_router
 
 logger = logging.getLogger("app.lifecycle")
@@ -24,6 +25,7 @@ logger = logging.getLogger("app.lifecycle")
 
 def _register_routers(app: FastAPI) -> None:
     api_router = APIRouter(prefix="/api")
+    api_router.include_router(auth_router)
     api_router.include_router(health_router)
     app.include_router(api_router)
 
