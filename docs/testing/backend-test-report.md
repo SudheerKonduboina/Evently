@@ -1,8 +1,8 @@
-# Backend Test Report (Part 6 — Sections 1–5)
+# Backend Test Report (Part 6 — Sections 1–5 & 8)
 
 **Execution Date:** 2026-12-11  
 **Environment:** Windows (`win32`), Python `3.12.1` (`backend\.venv`), FastAPI `0.167.0`, SQLAlchemy `2.0.59`, Alembic `1.20.1`, Pydantic `2.14.4`, PostgreSQL `17.12` (`event_booking_test` & `event_booking`)  
-**Static Analysis & Migrations:** `ruff check .` (`All checks passed!`) · `ruff format --check .` (`130 files already formatted`) · `alembic check` (`No new upgrade operations detected.`) · Dev DB audit (`DEV_DB_AUDIT_VIOLATIONS=0`)
+**Static Analysis & Migrations:** `ruff check .` (`All checks passed!`) · `ruff check --select S app` (`All checks passed!`) · `ruff format --check .` (`132 files already formatted`) · `alembic check` (`No new upgrade operations detected.`) · DB audits (`TEST_DB_AUDIT_VIOLATIONS=0`, `DEV_DB_AUDIT_VIOLATIONS=0`)
 
 ---
 
@@ -28,12 +28,13 @@ Runs completely offline with zero PostgreSQL server, HTTP server, or SMTP server
 
 ## 2. Complete Backend Test Suite with Live PostgreSQL (`pytest --cov=app --cov-branch --cov-fail-under=90 -v`)
 
-- **Total Tests Collected / Passed:** **`109 passed, 0 failed, 0 skipped`** (`24.89s`)
+- **Total Tests Collected / Passed:** **`112 passed, 0 failed, 0 skipped`** (`47.21s`)
   - **`77`** isolated unit tests (`tests/unit/`)
   - **`16`** FastAPI HTTP API, OpenAPI contract & security boundary tests (`tests/api/`, including `test_api_postgres_e2e.py` full HTTP → live PostgreSQL workflow with zero repository fakes)
   - **`8`** live PostgreSQL integration, Alembic, constraint & O(1) query-efficiency tests (`tests/integration/test_postgres_integration.py`)
   - **`8`** barrier-synchronized PostgreSQL concurrency, row-lock isolation, `lock_timeout` (`55P03`), AB/BA deadlock (`40P01`) & storm tests (`tests/concurrency/test_postgres_concurrency.py`)
-- **Combined Statement + Branch Coverage:** **`95.01%`** (`2616` statements / `85` missed; `408` branches / `54` partial)
+  - **`3`** consolidated OWASP Top 10 / API Security Top 10 regression suites (`tests/security/test_owasp_security_controls.py`)
+- **Combined Statement + Branch Coverage:** **`94.92%`** (`2619` statements / `87` missed; `412` branches / `55` partial)
   - `app/database/unit_of_work.py`: **`100%`** | `app/exceptions/domain.py`: **`100%`** | `app/exceptions/handlers.py`: **`96%`**
   - `app/middleware/request_context.py`: **`100%`** | `app/middleware/security_headers.py`: **`100%`**
   - `app/modules/users/*`: **`100%`** | `app/modules/health/router.py`: **`100%`**
