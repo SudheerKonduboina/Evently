@@ -28,14 +28,14 @@ Runs completely offline with zero PostgreSQL server, HTTP server, or SMTP server
 
 ## 2. Complete Backend Test Suite with Live PostgreSQL (`pytest --cov=app --cov-branch --cov-report=json:coverage.json -q` + `python -m scripts.check_coverage`)
 
-- **Total Tests Collected / Passed:** **`124 passed, 0 failed, 0 skipped`** (`31.16s`)
-  - **`85+`** isolated unit tests (`tests/unit/`, including Section 10 config/logging/email/QR/token/database branch coverage tests)
-  - **`20`** FastAPI HTTP API, OpenAPI contract & security boundary tests (`tests/api/`, including CSRF `Referer`, streaming `413` `RequestSizeLimitMiddleware`, and `test_api_postgres_e2e.py` full HTTP → live PostgreSQL workflow with zero repository fakes)
+- **Total Tests Collected / Passed:** **`124 passed, 0 failed, 0 skipped`** (`26.97s` at `e98ea31`)
+  - **`87`** isolated unit tests (`tests/unit/`, including Section 10 config/logging/email/QR/token/database branch coverage tests)
+  - **`18`** FastAPI HTTP API, OpenAPI contract & security boundary tests (`tests/api/`, including CSRF `Referer`, streaming `413` `RequestSizeLimitMiddleware`, and `test_api_postgres_e2e.py` full HTTP → live PostgreSQL workflow with zero repository fakes)
   - **`8`** live PostgreSQL integration, Alembic, constraint & O(1) query-efficiency tests (`tests/integration/test_postgres_integration.py`)
   - **`8`** barrier-synchronized PostgreSQL concurrency, row-lock isolation, `lock_timeout` (`55P03`), AB/BA deadlock (`40P01`) & storm tests (`tests/concurrency/test_postgres_concurrency.py`)
   - **`3`** consolidated OWASP Top 10 / API Security Top 10 regression suites (`tests/security/test_owasp_security_controls.py`)
 - **Independent Statement & Branch Coverage (`backend/scripts/check_coverage.py`):**
-  - **Statements:** **`2570/2622` (`98.02% >= 90.0%`)**
+  - **Statements:** **`2569/2622` (`97.98% >= 90.0%`)**
   - **Branches:** **`371/412` (`90.05% >= 90.0%`)**
   - `app/database/unit_of_work.py`: **`100%`** | `app/exceptions/domain.py`: **`100%`** | `app/middleware/*`: **`98%–100%`** | `app/modules/users/*`: **`100%`** | `app/modules/health/router.py`: **`100%`**
 
