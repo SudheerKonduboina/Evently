@@ -107,4 +107,60 @@ describe("apiClient", () => {
       AppApiError,
     );
   });
+
+  it("never sends Bearer token to unapproved external origins and coordinates single-flight refresh", async () => {
+    useAuthStore.getState().setSession({
+      access_token: "secret-user-jwt",
+      token_type: "bearer",
+      expires_in: 900,
+      user: mockUserCustomer,
+    });
+
+    let externalAuthHeader: string | null = null;
+    let refreshCount = 0;
+
+    server.use(
+      http.get("https://untrusted.example/leak", ({ request }) => {
+        externalAuthHeader = request.headers.get("authorization");
+        return HttpResponse.json({ ok: true });
+      }),
+      http.post(`${TEST_API_BASE}/auth/refresh`, () => {
+        refreshCount += 1;
+        return HttpResponse.json({
+          success: true,
+          message: null,
+          data: {
+            access_token: "single-flight-jwt",
+            token_type: "bearer",
+            expires_in: 900,
+            user: mockUserCustomer,
+          },
+          meta: null,
+        });
+      }),
+      http.get(`${TEST_API_BASE}/bookings/me`, ({ request }) => {
+        if (request.headers.get("authorization") === "Bearer secret-user-jwt") {
+          return HttpResponse.json(
+            {
+              success: false,
+              error: { code: "TOKEN_EXPIRED", message: "Expired", details: [] },
+            },
+            { status: 401 },
+          );
+        }
+        return HttpResponse.json({ success: true, message: null, data: [], meta: null });
+      }),
+    );
+
+    await apiClient.get("https://untrusted.example/leak");
+    expect(externalAuthHeader).toBeNull();
+
+    const [resA, resB] = await Promise.all([
+      apiClient.get("/bookings/me"),
+      apiClient.get("/bookings/me"),
+    ]);
+    expect(resA.status).toBe(200);
+    expect(resB.status).toBe(200);
+    expect(refreshCount).toBe(1);
+  });
 });
