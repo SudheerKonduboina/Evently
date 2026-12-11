@@ -12,6 +12,7 @@ from app.database.base import Base
 from app.database.models import register_models
 from app.database.unit_of_work import SqlAlchemyUnitOfWork, translate_database_error
 from app.exceptions.domain import (
+    ConcurrencyConflictError,
     DatabaseUnavailableError,
     DuplicateEventCodeError,
     EmailAlreadyExistsError,
@@ -76,5 +77,40 @@ def test_unit_of_work_rolls_back_on_exception_and_commits_on_success() -> None:
     session.reset_mock()
     with pytest.raises(RuntimeError), uow:
         raise RuntimeError("boom")
+    session.rollback.assert_called_once()
+    session.commit.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("sqlstate", ["40P01", "40001", "55P03"])
+def test_translate_database_error_maps_lock_and_deadlock_sqlstates_to_conflict(
+    sqlstate: str,
+) -> None:
+    orig = MagicMock(sqlstate=sqlstate, diag=MagicMock(constraint_name=None))
+    exc = OperationalError("SELECT * FROM events FOR UPDATE", {}, orig)
+
+    translated = translate_database_error(exc)
+
+    assert isinstance(translated, ConcurrencyConflictError)
+    assert translated.code == "CONCURRENCY_CONFLICT"
+
+
+@pytest.mark.unit
+def test_unit_of_work_translates_database_errors_raised_inside_block() -> None:
+    session = MagicMock()
+    uow = SqlAlchemyUnitOfWork(session)
+
+    orig_deadlock = MagicMock(sqlstate="40P01", diag=MagicMock(constraint_name=None))
+    exc_deadlock = OperationalError("SELECT 1 FOR UPDATE", {}, orig_deadlock)
+    with pytest.raises(ConcurrencyConflictError), uow:
+        raise exc_deadlock
+    session.rollback.assert_called_once()
+    session.commit.assert_not_called()
+
+    session.reset_mock()
+    orig_dup = MagicMock(sqlstate="23505", diag=MagicMock(constraint_name="uq_events_event_code"))
+    exc_dup = IntegrityError("INSERT INTO events ...", {}, orig_dup)
+    with pytest.raises(DuplicateEventCodeError), uow:
+        raise exc_dup
     session.rollback.assert_called_once()
     session.commit.assert_not_called()
