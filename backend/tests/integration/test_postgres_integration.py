@@ -4,9 +4,10 @@ AI-assisted test specification reviewed against Part 3 Sections 4, 5, and 10.
 """
 
 import os
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import pytest
 from alembic import command
@@ -455,5 +456,113 @@ def test_auth_lifecycle_inactive_deactivation_and_role_integrity_in_postgres() -
                 auth_check.login(email=email, password="StrongAuthLifecycle123!")
             with pytest.raises(InvalidTokenError):
                 auth_check.refresh(login_res.refresh_token)
+    finally:
+        engine.dispose()
+
+
+@requires_postgres
+@pytest.mark.integration
+def test_search_wildcard_escaping_and_ist_boundaries_in_postgres() -> None:
+    assert _LIVE_DB_URL is not None
+    engine = create_engine(_LIVE_DB_URL, pool_pre_ping=True)
+    session_factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    settings = build_test_settings(database_url=_LIVE_DB_URL)
+    clock = UtcClock()
+    hasher = Argon2PasswordHasher()
+    ist = ZoneInfo("Asia/Kolkata")
+    tag = uuid4().hex[:8].upper()
+
+    try:
+        with session_factory() as session:
+            admin = User(
+                id=uuid4(),
+                name="Search Admin",
+                email=f"search-admin-{uuid4()}@example.com",
+                password_hash=hasher.hash("AdminStrongPass123!"),
+                role=UserRole.ADMIN.value,
+                is_active=True,
+                created_at=clock.now(),
+                updated_at=clock.now(),
+            )
+            with SqlAlchemyUnitOfWork(session):
+                session.add(admin)
+
+            event_svc = EventService(
+                unit_of_work_factory=lambda: SqlAlchemyUnitOfWork(session),
+                event_repository=SqlAlchemyEventRepository(session),
+                media_repository=SqlAlchemyMediaRepository(session),
+                clock=clock,
+                settings=settings,
+            )
+
+            literal_match = event_svc.create_event(
+                admin_id=admin.id,
+                event_code=f"LIT-{tag}",
+                name=f"100% Off VIP {tag}",
+                description=None,
+                venue=f"Hall_A {tag}",
+                category="festival",
+                event_datetime=datetime(2030, 3, 15, 0, 5, tzinfo=ist),
+                ticket_price=Decimal("499.50"),
+                seats_available=25,
+                media_id=None,
+            )
+            decoy_wildcard = event_svc.create_event(
+                admin_id=admin.id,
+                event_code=f"DEC-{tag}",
+                name=f"100X Off Ordinary {tag}",
+                description=None,
+                venue=f"HallXA {tag}",
+                category="festival",
+                event_datetime=datetime(2030, 3, 15, 23, 55, tzinfo=ist),
+                ticket_price=Decimal("999.00"),
+                seats_available=25,
+                media_id=None,
+            )
+            next_day_event = event_svc.create_event(
+                admin_id=admin.id,
+                event_code=f"NXT-{tag}",
+                name=f"Next Day {tag}",
+                description=None,
+                venue=f"Hall_A {tag}",
+                category="festival",
+                event_datetime=datetime(2030, 3, 16, 0, 5, tzinfo=ist),
+                ticket_price=Decimal("499.50"),
+                seats_available=25,
+                media_id=None,
+            )
+
+            by_percent, total_pct = event_svc.search_events(name=f"100% Off VIP {tag}")
+            assert total_pct == 1
+            assert by_percent[0].id == literal_match.id
+
+            by_underscore, total_us = event_svc.search_events(
+                name=tag,
+                venue=f"Hall_A {tag}",
+                date_from=date(2030, 3, 15),
+                date_to=date(2030, 3, 15),
+            )
+            assert total_us == 1
+            assert by_underscore[0].id == literal_match.id
+
+            same_day_all, same_day_total = event_svc.search_events(
+                name=tag,
+                date_from=date(2030, 3, 15),
+                date_to=date(2030, 3, 15),
+            )
+            assert same_day_total == 2
+            returned_ids = {ev.id for ev in same_day_all}
+            assert {literal_match.id, decoy_wildcard.id} == returned_ids
+            assert next_day_event.id not in returned_ids
+
+            explain_rows = session.execute(
+                text(
+                    "EXPLAIN (ANALYZE, BUFFERS) "
+                    "SELECT id, name, event_datetime FROM events "
+                    "WHERE deleted_at IS NULL AND event_datetime > NOW() "
+                    "ORDER BY event_datetime, id LIMIT 12"
+                )
+            ).fetchall()
+            assert any("Execution Time:" in row[0] for row in explain_rows)
     finally:
         engine.dispose()

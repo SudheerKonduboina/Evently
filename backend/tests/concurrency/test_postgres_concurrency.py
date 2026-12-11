@@ -20,7 +20,10 @@ from app.core.security.token_provider import JwtTokenProvider
 from app.database.unit_of_work import SqlAlchemyUnitOfWork
 from app.exceptions.domain import (
     BookingAlreadyCancelledError,
+    DuplicateEventCodeError,
     EmailAlreadyExistsError,
+    EventHasActiveBookingsError,
+    EventNotFoundError,
     InsufficientSeatsError,
 )
 from app.modules.auth.repository import SqlAlchemyRefreshSessionRepository
@@ -283,5 +286,170 @@ def test_concurrent_duplicate_registration_persists_single_user_in_postgres() ->
         with session_factory() as verify_session:
             count_stmt = select(func.count(User.id)).where(User.email == canonical_email)
             assert int(verify_session.execute(count_stmt).scalar_one()) == 1
+    finally:
+        engine.dispose()
+
+
+@requires_postgres
+@pytest.mark.concurrency
+def test_concurrent_duplicate_event_code_add_seats_and_delete_vs_booking_in_postgres() -> None:
+    assert _LIVE_DB_URL is not None
+    engine = create_engine(_LIVE_DB_URL, pool_pre_ping=True, pool_size=6)
+    session_factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    settings = build_test_settings(database_url=_LIVE_DB_URL)
+    clock = UtcClock()
+
+    try:
+        with session_factory() as setup_session:
+            admin = User(
+                id=uuid4(),
+                name="Event Conc Admin",
+                email=f"evt-conc-{uuid4()}@example.com",
+                password_hash=Argon2PasswordHasher().hash("AdminStrongPass123!"),
+                role=UserRole.ADMIN.value,
+                is_active=True,
+                created_at=clock.now(),
+                updated_at=clock.now(),
+            )
+            with SqlAlchemyUnitOfWork(setup_session):
+                setup_session.add(admin)
+            admin_id = admin.id
+
+        # 1. Concurrent duplicate event_code creation must persist exactly once
+        shared_code = f"CONCEVT-{uuid4().hex[:8].upper()}"
+        dup_barrier = threading.Barrier(2)
+
+        def create_with_code(code: str) -> str:
+            dup_barrier.wait(timeout=10)
+            with session_factory() as s:
+                svc = EventService(
+                    unit_of_work_factory=lambda: SqlAlchemyUnitOfWork(s),
+                    event_repository=SqlAlchemyEventRepository(s),
+                    media_repository=SqlAlchemyMediaRepository(s),
+                    clock=clock,
+                    settings=settings,
+                )
+                try:
+                    ev = svc.create_event(
+                        admin_id=admin_id,
+                        event_code=code,
+                        name="Contended Code Event",
+                        description=None,
+                        venue="Main Hall",
+                        category="conference",
+                        event_datetime=clock.now() + timedelta(days=5),
+                        ticket_price=Decimal("750.00"),
+                        seats_available=100,
+                        media_id=None,
+                    )
+                    return f"OK:{ev.id}"
+                except DuplicateEventCodeError:
+                    return "DUPLICATE_CODE"
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            d1 = pool.submit(create_with_code, shared_code)
+            d2 = pool.submit(create_with_code, shared_code.lower())
+            dup_outcomes = [d1.result(timeout=15), d2.result(timeout=15)]
+
+        created_ids = [item.split(":")[1] for item in dup_outcomes if item.startswith("OK:")]
+        assert len(created_ids) == 1
+        assert dup_outcomes.count("DUPLICATE_CODE") == 1
+
+        from uuid import UUID
+
+        primary_id = UUID(created_ids[0])
+
+        # 2. Concurrent add_seats (+20 and +30) preserves both additions (100 -> 150)
+        add_barrier = threading.Barrier(2)
+
+        def concurrent_add(amount: int) -> int:
+            add_barrier.wait(timeout=10)
+            with session_factory() as s:
+                svc = EventService(
+                    unit_of_work_factory=lambda: SqlAlchemyUnitOfWork(s),
+                    event_repository=SqlAlchemyEventRepository(s),
+                    media_repository=SqlAlchemyMediaRepository(s),
+                    clock=clock,
+                    settings=settings,
+                )
+                return svc.add_seats(event_id=primary_id, seats=amount).seats_available
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            a1 = pool.submit(concurrent_add, 20)
+            a2 = pool.submit(concurrent_add, 30)
+            a1.result(timeout=15)
+            a2.result(timeout=15)
+
+        with session_factory() as verify_session:
+            ev = SqlAlchemyEventRepository(verify_session).get_by_id(primary_id)
+            assert ev is not None
+            assert ev.total_capacity == 150
+            assert ev.seats_available == 150
+
+        # 3. Concurrent delete vs booking never leaves a confirmed booking on a deleted event
+        with session_factory() as s:
+            raced_ev = EventService(
+                unit_of_work_factory=lambda: SqlAlchemyUnitOfWork(s),
+                event_repository=SqlAlchemyEventRepository(s),
+                media_repository=SqlAlchemyMediaRepository(s),
+                clock=clock,
+                settings=settings,
+            ).create_event(
+                admin_id=admin_id,
+                event_code=f"DELRACE-{uuid4().hex[:8].upper()}",
+                name="Delete vs Book Race",
+                description=None,
+                venue="Room X",
+                category="workshop",
+                event_datetime=clock.now() + timedelta(days=3),
+                ticket_price=Decimal("300.00"),
+                seats_available=5,
+                media_id=None,
+            )
+            raced_id = raced_ev.id
+
+        race_barrier = threading.Barrier(2)
+
+        def race_delete() -> str:
+            race_barrier.wait(timeout=10)
+            with session_factory() as s:
+                svc = EventService(
+                    unit_of_work_factory=lambda: SqlAlchemyUnitOfWork(s),
+                    event_repository=SqlAlchemyEventRepository(s),
+                    media_repository=SqlAlchemyMediaRepository(s),
+                    clock=clock,
+                    settings=settings,
+                )
+                try:
+                    svc.delete_event(raced_id)
+                    return "DELETED"
+                except EventHasActiveBookingsError:
+                    return "BLOCKED_BY_BOOKING"
+
+        def race_book() -> str:
+            race_barrier.wait(timeout=10)
+            with session_factory() as s:
+                svc = BookingService(
+                    unit_of_work_factory=lambda: SqlAlchemyUnitOfWork(s),
+                    event_repository=SqlAlchemyEventRepository(s),
+                    booking_repository=SqlAlchemyBookingRepository(s),
+                    clock=clock,
+                    settings=settings,
+                )
+                try:
+                    svc.create_booking(user_id=admin_id, event_id=raced_id, tickets=1)
+                    return "BOOKED"
+                except EventNotFoundError:
+                    return "EVENT_DELETED"
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            del_f = pool.submit(race_delete)
+            book_f = pool.submit(race_book)
+            del_res = del_f.result(timeout=15)
+            book_res = book_f.result(timeout=15)
+
+        assert (del_res == "DELETED" and book_res == "EVENT_DELETED") or (
+            del_res == "BLOCKED_BY_BOOKING" and book_res == "BOOKED"
+        )
     finally:
         engine.dispose()
