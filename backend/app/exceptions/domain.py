@@ -88,6 +88,11 @@ class IdempotencyConflictError(ApplicationError):
     default_message = "This idempotency key was already used with a different request."
 
 
+class ConcurrencyConflictError(ApplicationError):
+    code = "CONCURRENCY_CONFLICT"
+    default_message = "The request conflicted with a concurrent update. Please try again."
+
+
 class MediaNotFoundError(ApplicationError):
     code = "MEDIA_NOT_FOUND"
     default_message = "The requested media asset was not found."

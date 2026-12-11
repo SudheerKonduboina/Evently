@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from app.exceptions.domain import (
+    ConcurrencyConflictError,
     DatabaseUnavailableError,
     DuplicateEventCodeError,
     EmailAlreadyExistsError,
@@ -19,15 +20,22 @@ _UNIQUE_CONSTRAINT_MAP: dict[str, type[Exception]] = {
     "uq_idempotency_scope": IdempotencyConflictError,
 }
 
+# PostgreSQL SQLSTATE codes representing transient lock/serialization conflicts:
+# 40P01 = deadlock_detected, 40001 = serialization_failure, 55P03 = lock_not_available
+_CONCURRENCY_SQLSTATES: frozenset[str] = frozenset({"40P01", "40001", "55P03"})
+
 
 def translate_database_error(exc: Exception) -> Exception:
-    """Translate known PostgreSQL constraints and connection failures to domain errors."""
+    """Translate known PostgreSQL constraints, lock conflicts, and outages safely."""
+    orig = getattr(exc, "orig", None)
+    sqlstate = getattr(orig, "sqlstate", None)
+
     if isinstance(exc, OperationalError):
+        if isinstance(sqlstate, str) and sqlstate in _CONCURRENCY_SQLSTATES:
+            return ConcurrencyConflictError()
         return DatabaseUnavailableError()
 
     if isinstance(exc, IntegrityError):
-        orig = getattr(exc, "orig", None)
-        sqlstate = getattr(orig, "sqlstate", None)
         diag = getattr(orig, "diag", None)
         constraint_name = getattr(diag, "constraint_name", None)
 
@@ -79,6 +87,10 @@ class SqlAlchemyUnitOfWork:
     ) -> None:
         if exc_type is not None:
             self.rollback()
+            if isinstance(exc_val, (IntegrityError, OperationalError)):
+                translated = translate_database_error(exc_val)
+                if translated is not exc_val:
+                    raise translated from exc_val
             return
         try:
             self.commit()
