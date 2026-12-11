@@ -7,6 +7,7 @@ from uuid import UUID
 from app.core.config import Settings
 from app.core.constants import BookingStatus, SortDirection, UserRole
 from app.modules.auth.models import RefreshSession
+from app.modules.bookings.models import Booking, BookingIdempotencyKey
 from app.modules.events.models import Event
 from app.modules.events.protocols import EventSearchCriteria
 from app.modules.media.models import MediaAsset
@@ -234,8 +235,77 @@ class FakeEventRepository:
         return results[offset : offset + criteria.page_size], total
 
 
+class FakeBookingRepository:
+    """In-memory implementation of BookingRepositoryProtocol."""
+
+    def __init__(self) -> None:
+        self.bookings_by_id: dict[UUID, Booking] = {}
+        self.idempotency_keys: dict[tuple[UUID, str, str], BookingIdempotencyKey] = {}
+
+    def add(self, booking: Booking) -> None:
+        self.bookings_by_id[booking.id] = booking
+
+    def get_by_id(self, booking_id: UUID) -> Booking | None:
+        return self.bookings_by_id.get(booking_id)
+
+    def get_by_id_and_owner(self, booking_id: UUID, user_id: UUID) -> Booking | None:
+        booking = self.bookings_by_id.get(booking_id)
+        if booking is None or booking.user_id != user_id:
+            return None
+        return booking
+
+    def get_for_update(self, booking_id: UUID) -> Booking | None:
+        return self.bookings_by_id.get(booking_id)
+
+    def list_by_owner(
+        self,
+        *,
+        user_id: UUID,
+        page: int,
+        page_size: int,
+        status: str | None = None,
+        sort_order: SortDirection = SortDirection.DESC,
+    ) -> tuple[list[tuple[Booking, Event]], int]:
+        raise NotImplementedError("Use FakeBookingRepository.attach_events in tests")
+
+    def list_owner_bookings(
+        self,
+        *,
+        user_id: UUID,
+        page: int,
+        page_size: int,
+        status: str | None = None,
+        sort_order: SortDirection = SortDirection.DESC,
+    ) -> tuple[list[Booking], int]:
+        matching = [
+            b
+            for b in self.bookings_by_id.values()
+            if b.user_id == user_id and (status is None or b.status == status)
+        ]
+        matching.sort(
+            key=lambda b: (b.booked_at, str(b.id)),
+            reverse=(sort_order == SortDirection.DESC),
+        )
+        total = len(matching)
+        offset = (page - 1) * page_size
+        return matching[offset : offset + page_size], total
+
+    def get_idempotency_record(
+        self,
+        *,
+        user_id: UUID,
+        operation: str,
+        idempotency_key: str,
+    ) -> BookingIdempotencyKey | None:
+        return self.idempotency_keys.get((user_id, operation, idempotency_key))
+
+    def add_idempotency_record(self, record: BookingIdempotencyKey) -> None:
+        self.idempotency_keys[(record.user_id, record.operation, record.idempotency_key)] = record
+
+
 __all__ = [
     "BookingStatus",
+    "FakeBookingRepository",
     "FakeClock",
     "FakeEventRepository",
     "FakeMediaRepository",
