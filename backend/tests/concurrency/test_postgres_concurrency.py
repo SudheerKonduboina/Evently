@@ -10,20 +10,28 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 
 from app.core.constants import UserRole
 from app.core.request_context import UtcClock
 from app.core.security.password_hasher import Argon2PasswordHasher
+from app.core.security.token_provider import JwtTokenProvider
 from app.database.unit_of_work import SqlAlchemyUnitOfWork
-from app.exceptions.domain import BookingAlreadyCancelledError, InsufficientSeatsError
+from app.exceptions.domain import (
+    BookingAlreadyCancelledError,
+    EmailAlreadyExistsError,
+    InsufficientSeatsError,
+)
+from app.modules.auth.repository import SqlAlchemyRefreshSessionRepository
+from app.modules.auth.service import AuthService
 from app.modules.bookings.repository import SqlAlchemyBookingRepository
 from app.modules.bookings.service import BookingService
 from app.modules.events.repository import SqlAlchemyEventRepository
 from app.modules.events.service import EventService
 from app.modules.media.repository import SqlAlchemyMediaRepository
 from app.modules.users.models import User
+from app.modules.users.repository import SqlAlchemyUserRepository
 from tests.factories.fakes import build_test_settings
 from tests.integration.test_postgres_integration import _LIVE_DB_URL, requires_postgres
 
@@ -223,5 +231,57 @@ def test_concurrent_add_seats_and_booking_preserve_inventory_in_postgres() -> No
             assert final_event is not None
             assert final_event.total_capacity == 15
             assert final_event.seats_available == 11
+    finally:
+        engine.dispose()
+
+
+@requires_postgres
+@pytest.mark.concurrency
+def test_concurrent_duplicate_registration_persists_single_user_in_postgres() -> None:
+    assert _LIVE_DB_URL is not None
+    engine = create_engine(_LIVE_DB_URL, pool_pre_ping=True, pool_size=6)
+    session_factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    settings = build_test_settings(database_url=_LIVE_DB_URL)
+    clock = UtcClock()
+    hasher = Argon2PasswordHasher()
+    tokens = JwtTokenProvider(settings=settings, clock=clock)
+    canonical_email = f"conc-reg-{uuid4()}@example.com"
+    barrier = threading.Barrier(2)
+
+    try:
+
+        def attempt_register(raw_email: str) -> str:
+            barrier.wait(timeout=10)
+            with session_factory() as s:
+                svc = AuthService(
+                    unit_of_work_factory=lambda: SqlAlchemyUnitOfWork(s),
+                    user_repository=SqlAlchemyUserRepository(s),
+                    session_repository=SqlAlchemyRefreshSessionRepository(s),
+                    password_hasher=hasher,
+                    token_provider=tokens,
+                    clock=clock,
+                    settings=settings,
+                )
+                try:
+                    user = svc.register(
+                        name="Concurrent User",
+                        email=raw_email,
+                        password="StrongConcurrentPass123!",
+                    )
+                    return f"OK:{user.id}"
+                except EmailAlreadyExistsError:
+                    return "DUPLICATE"
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f1 = pool.submit(attempt_register, canonical_email)
+            f2 = pool.submit(attempt_register, canonical_email.upper())
+            outcomes = [f1.result(timeout=15), f2.result(timeout=15)]
+
+        assert sum(item.startswith("OK:") for item in outcomes) == 1
+        assert outcomes.count("DUPLICATE") == 1
+
+        with session_factory() as verify_session:
+            count_stmt = select(func.count(User.id)).where(User.email == canonical_email)
+            assert int(verify_session.execute(count_stmt).scalar_one()) == 1
     finally:
         engine.dispose()

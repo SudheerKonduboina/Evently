@@ -26,6 +26,8 @@ from app.exceptions.domain import (
     EventHasActiveBookingsError,
     EventNotFoundError,
     InsufficientSeatsError,
+    InvalidCredentialsError,
+    InvalidTokenError,
 )
 from app.modules.auth.repository import SqlAlchemyRefreshSessionRepository
 from app.modules.auth.service import AuthService
@@ -390,5 +392,68 @@ def test_inventory_lifecycle_historical_pricing_search_and_soft_delete_in_postgr
             ).list_my_bookings(user_id=customer_a_id, status="cancelled")
             assert a_total >= 2
             assert any(v.booking.id == booking_a_id for v in a_views)
+    finally:
+        engine.dispose()
+
+
+@requires_postgres
+@pytest.mark.integration
+def test_auth_lifecycle_inactive_deactivation_and_role_integrity_in_postgres() -> None:
+    assert _LIVE_DB_URL is not None
+    engine = create_engine(_LIVE_DB_URL, pool_pre_ping=True)
+    session_factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    settings = build_test_settings(database_url=_LIVE_DB_URL)
+    clock = UtcClock()
+    tokens = JwtTokenProvider(settings=settings, clock=clock)
+    hasher = Argon2PasswordHasher()
+    email = f"pg-auth-{uuid4()}@example.com"
+
+    try:
+        with session_factory() as session:
+            auth_svc = AuthService(
+                unit_of_work_factory=lambda: SqlAlchemyUnitOfWork(session),
+                user_repository=SqlAlchemyUserRepository(session),
+                session_repository=SqlAlchemyRefreshSessionRepository(session),
+                password_hasher=hasher,
+                token_provider=tokens,
+                clock=clock,
+                settings=settings,
+            )
+            registered = auth_svc.register(
+                name="Auth Lifecycle",
+                email=f"  {email.upper()} ",
+                password="StrongAuthLifecycle123!",
+            )
+            assert registered.email == email
+            assert registered.role == UserRole.USER.value
+            assert registered.password_hash != "StrongAuthLifecycle123!"
+
+            with pytest.raises(InvalidCredentialsError):
+                auth_svc.login(email=email, password="WrongPassword12345!")
+
+            login_res = auth_svc.login(email=email, password="StrongAuthLifecycle123!")
+            user_id = login_res.user.id
+
+        # Deactivate user in PostgreSQL -> login & refresh must both fail across fresh sessions
+        with session_factory() as mod_session:
+            db_user = SqlAlchemyUserRepository(mod_session).get_by_id(user_id)
+            assert db_user is not None
+            with SqlAlchemyUnitOfWork(mod_session):
+                db_user.is_active = False
+
+        with session_factory() as check_session:
+            auth_check = AuthService(
+                unit_of_work_factory=lambda: SqlAlchemyUnitOfWork(check_session),
+                user_repository=SqlAlchemyUserRepository(check_session),
+                session_repository=SqlAlchemyRefreshSessionRepository(check_session),
+                password_hasher=hasher,
+                token_provider=tokens,
+                clock=clock,
+                settings=settings,
+            )
+            with pytest.raises(InvalidCredentialsError):
+                auth_check.login(email=email, password="StrongAuthLifecycle123!")
+            with pytest.raises(InvalidTokenError):
+                auth_check.refresh(login_res.refresh_token)
     finally:
         engine.dispose()
