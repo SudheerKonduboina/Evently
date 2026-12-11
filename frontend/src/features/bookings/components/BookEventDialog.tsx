@@ -46,6 +46,7 @@ export function BookEventDialog({
   const [confirmedBooking, setConfirmedBooking] = useState<BookingItem | null>(null);
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState(makeIdempotencyKey);
+  const [uncertainOutcome, setUncertainOutcome] = useState(false);
 
   const eventId = event?.id;
 
@@ -57,6 +58,7 @@ export function BookEventDialog({
       setIsSubmitting(false);
       setConfirmedBooking(null);
       setIdempotencyKey(makeIdempotencyKey());
+      setUncertainOutcome(false);
     }
   }, [isOpen, eventId]);
 
@@ -99,6 +101,10 @@ export function BookEventDialog({
     const next = Math.max(1, Math.min(event.seats_available, current + delta));
     setRawQuantity(String(next));
     setValidationError(null);
+    if (uncertainOutcome) {
+      setUncertainOutcome(false);
+      setIdempotencyKey(makeIdempotencyKey());
+    }
   };
 
   const handleSubmit = async (submitEvent: FormEvent) => {
@@ -113,6 +119,7 @@ export function BookEventDialog({
 
     setIsSubmitting(true);
     setServerError(null);
+    setUncertainOutcome(false);
     try {
       const booking = await createBooking(event.id, validQty, idempotencyKey);
       setConfirmedBooking(booking);
@@ -123,8 +130,18 @@ export function BookEventDialog({
       });
       onBooked?.(booking);
     } catch (error) {
-      setServerError(normalizeApiError(error).message);
-      setIdempotencyKey(makeIdempotencyKey());
+      const apiError = normalizeApiError(error);
+      if (apiError.status === 0 || apiError.status >= 500) {
+        // Keep the same Idempotency-Key so retrying an uncertain response never double-books.
+        setUncertainOutcome(true);
+        setServerError(
+          "Confirmation could not be retrieved due to a connection interruption. Check My Bookings before retrying.",
+        );
+      } else {
+        setUncertainOutcome(false);
+        setServerError(apiError.message);
+        setIdempotencyKey(makeIdempotencyKey());
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -225,7 +242,22 @@ export function BookEventDialog({
         </div>
       ) : (
         <form noValidate onSubmit={handleSubmit} className="space-y-5">
-          {serverError ? <Alert tone="error">{serverError}</Alert> : null}
+          {serverError ? (
+            <Alert tone={uncertainOutcome ? "warning" : "error"}>
+              <div className="space-y-2">
+                <p>{serverError}</p>
+                {uncertainOutcome ? (
+                  <Link
+                    to={ROUTES.bookings}
+                    onClick={onClose}
+                    className="inline-block font-semibold underline"
+                  >
+                    Open My Bookings
+                  </Link>
+                ) : null}
+              </div>
+            </Alert>
+          ) : null}
 
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm">
             <div className="flex items-center justify-between">
@@ -269,6 +301,10 @@ export function BookEventDialog({
                 onChange={(e) => {
                   setRawQuantity(e.target.value);
                   setValidationError(null);
+                  if (uncertainOutcome) {
+                    setUncertainOutcome(false);
+                    setIdempotencyKey(makeIdempotencyKey());
+                  }
                 }}
                 aria-invalid={validationError ? "true" : undefined}
                 className="w-24 rounded-lg border border-slate-300 bg-white px-3 py-2 text-center text-sm font-semibold text-slate-900 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-600/20"
