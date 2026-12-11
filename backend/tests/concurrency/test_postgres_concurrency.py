@@ -1,0 +1,142 @@
+"""Multi-session PostgreSQL concurrency tests using barrier synchronization.
+
+AI-assisted test specification reviewed against Part 3 Sections 4 and 5 (CON-001..CON-005).
+"""
+
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
+from decimal import Decimal
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from app.core.constants import UserRole
+from app.core.request_context import UtcClock
+from app.core.security.password_hasher import Argon2PasswordHasher
+from app.database.unit_of_work import SqlAlchemyUnitOfWork
+from app.exceptions.domain import BookingAlreadyCancelledError, InsufficientSeatsError
+from app.modules.bookings.repository import SqlAlchemyBookingRepository
+from app.modules.bookings.service import BookingService
+from app.modules.events.repository import SqlAlchemyEventRepository
+from app.modules.events.service import EventService
+from app.modules.media.repository import SqlAlchemyMediaRepository
+from app.modules.users.models import User
+from tests.factories.fakes import build_test_settings
+from tests.integration.test_postgres_integration import _LIVE_DB_URL, requires_postgres
+
+
+@requires_postgres
+@pytest.mark.concurrency
+def test_concurrent_bookings_and_cancellations_preserve_inventory_invariant() -> None:
+    assert _LIVE_DB_URL is not None
+    engine = create_engine(_LIVE_DB_URL, pool_pre_ping=True, pool_size=6)
+    session_factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    settings = build_test_settings(database_url=_LIVE_DB_URL)
+    clock = UtcClock()
+
+    try:
+        with session_factory() as setup_session:
+            admin = User(
+                id=uuid4(),
+                name="Conc Admin",
+                email=f"conc-{uuid4()}@example.com",
+                password_hash=Argon2PasswordHasher().hash("AdminStrongPass123!"),
+                role=UserRole.ADMIN.value,
+                is_active=True,
+                created_at=clock.now(),
+                updated_at=clock.now(),
+            )
+            with SqlAlchemyUnitOfWork(setup_session):
+                setup_session.add(admin)
+
+            event_svc = EventService(
+                unit_of_work_factory=lambda: SqlAlchemyUnitOfWork(setup_session),
+                event_repository=SqlAlchemyEventRepository(setup_session),
+                media_repository=SqlAlchemyMediaRepository(setup_session),
+                clock=clock,
+                settings=settings,
+            )
+            event = event_svc.create_event(
+                admin_id=admin.id,
+                event_code=f"CONC-{uuid4().hex[:8].upper()}",
+                name="Contended Event",
+                description=None,
+                venue="Arena",
+                category="sports",
+                event_datetime=clock.now() + timedelta(days=5),
+                ticket_price=Decimal("500.00"),
+                seats_available=5,
+                media_id=None,
+            )
+
+        booking_barrier = threading.Barrier(2)
+
+        def attempt_booking() -> str:
+            booking_barrier.wait(timeout=10)
+            with session_factory() as s:
+                svc = BookingService(
+                    unit_of_work_factory=lambda: SqlAlchemyUnitOfWork(s),
+                    event_repository=SqlAlchemyEventRepository(s),
+                    booking_repository=SqlAlchemyBookingRepository(s),
+                    clock=clock,
+                    settings=settings,
+                )
+                try:
+                    b = svc.create_booking(user_id=admin.id, event_id=event.id, tickets=4)
+                    return f"OK:{b.id}"
+                except InsufficientSeatsError:
+                    return "INSUFFICIENT"
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f1 = pool.submit(attempt_booking)
+            f2 = pool.submit(attempt_booking)
+            outcomes = [f1.result(timeout=15), f2.result(timeout=15)]
+
+        ok_ids = [item.split(":")[1] for item in outcomes if item.startswith("OK:")]
+        assert len(ok_ids) == 1
+        assert outcomes.count("INSUFFICIENT") == 1
+
+        with session_factory() as verify_session:
+            refreshed = SqlAlchemyEventRepository(verify_session).get_by_id(event.id)
+            assert refreshed is not None
+            assert refreshed.seats_available == 1
+
+        # Concurrent double cancellation must restore seats exactly once
+        cancel_barrier = threading.Barrier(2)
+        target_booking_id = ok_ids[0]
+
+        def attempt_cancel() -> str:
+            from uuid import UUID
+
+            cancel_barrier.wait(timeout=10)
+            with session_factory() as s:
+                svc = BookingService(
+                    unit_of_work_factory=lambda: SqlAlchemyUnitOfWork(s),
+                    event_repository=SqlAlchemyEventRepository(s),
+                    booking_repository=SqlAlchemyBookingRepository(s),
+                    clock=clock,
+                    settings=settings,
+                )
+                try:
+                    svc.cancel_booking(booking_id=UUID(target_booking_id), user_id=admin.id)
+                    return "CANCELLED"
+                except BookingAlreadyCancelledError:
+                    return "ALREADY_CANCELLED"
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            c1 = pool.submit(attempt_cancel)
+            c2 = pool.submit(attempt_cancel)
+            cancel_outcomes = [c1.result(timeout=15), c2.result(timeout=15)]
+
+        assert cancel_outcomes.count("CANCELLED") == 1
+        assert cancel_outcomes.count("ALREADY_CANCELLED") == 1
+
+        with session_factory() as final_session:
+            final_event = SqlAlchemyEventRepository(final_session).get_by_id(event.id)
+            assert final_event is not None
+            assert final_event.seats_available == 5
+    finally:
+        engine.dispose()
