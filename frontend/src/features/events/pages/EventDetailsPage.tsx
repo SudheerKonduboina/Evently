@@ -28,24 +28,34 @@ export function EventDetailsPage() {
   const [imageError, setImageError] = useState(false);
   const [bookingDialogOpen, setBookingDialogOpen] = useState(false);
 
-  const loadEvent = useCallback(async () => {
-    if (!eventId) {
-      setErrorMessage("Event identifier is missing.");
-      setIsLoading(false);
-      return;
-    }
+  const loadEvent = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!eventId) {
+        setErrorMessage("Event identifier is missing.");
+        setIsLoading(false);
+        return;
+      }
 
-    setIsLoading(true);
-    setErrorMessage(null);
-    try {
-      const data = await getEventById(eventId);
-      setEvent(data);
-    } catch (error) {
-      setErrorMessage(normalizeApiError(error).message);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [eventId]);
+      const silent = options?.silent ?? false;
+      if (!silent) {
+        setIsLoading(true);
+        setErrorMessage(null);
+      }
+      try {
+        const data = await getEventById(eventId);
+        setEvent(data);
+      } catch (error) {
+        if (!silent) {
+          setErrorMessage(normalizeApiError(error).message);
+        }
+      } finally {
+        if (!silent) {
+          setIsLoading(false);
+        }
+      }
+    },
+    [eventId],
+  );
 
   useEffect(() => {
     void loadEvent();
@@ -202,7 +212,7 @@ export function EventDetailsPage() {
         event={event}
         isOpen={bookingDialogOpen}
         onClose={() => setBookingDialogOpen(false)}
-        onBooked={() => void loadEvent()}
+        onBooked={() => void loadEvent({ silent: true })}
       />
     </div>
   );
