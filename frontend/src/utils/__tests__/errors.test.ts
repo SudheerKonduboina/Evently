@@ -111,4 +111,16 @@ describe("normalizeApiErrorAsync", () => {
     expect(decodedBuf.code).toBe("TICKET_NOT_AVAILABLE");
     expect(decodedFallback.code).toBe("HTTP_502");
   });
+
+  it("rejects backslash/javascript redirects and normalizes non-Axios rejections", async () => {
+    expect(sanitizeReturnPath("\\\\evil.example")).toBe("/events");
+    expect(sanitizeReturnPath("javascript:alert(1)")).toBe("/events");
+    expect(sanitizeReturnPath("")).toBe("/events");
+
+    const canceledErr = new AxiosError("canceled", "ERR_CANCELED");
+    expect(normalizeApiError(canceledErr).isNetworkError).toBe(true);
+
+    const asyncWrapped = await normalizeApiErrorAsync(new Error("Offline failure"));
+    expect(asyncWrapped.message).toBe("Offline failure");
+  });
 });

@@ -360,4 +360,43 @@ describe("Application assembly, layouts, secondary pages, and image upload", () 
       configurable: true,
     });
   });
+
+  it("toggles CustomerLayout mobile navigation drawer for admins and renders admin link on ForbiddenPage", async () => {
+    const user = userEvent.setup();
+    useAuthStore.getState().setSession({
+      access_token: "admin-jwt",
+      token_type: "bearer",
+      expires_in: 900,
+      user: mockUserAdmin,
+    });
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={["/events"]}>
+        <Routes>
+          <Route element={<CustomerLayout />}>
+            <Route path="/events" element={<div>Events Outlet</div>} />
+            <Route path="/bookings" element={<div>Bookings Outlet</div>} />
+          </Route>
+          <Route path="/admin" element={<div>Admin Outlet</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole("button", { name: /Open navigation menu/i }));
+    expect(screen.getByRole("navigation", { name: /Mobile navigation/i })).toBeInTheDocument();
+    await user.click(screen.getAllByRole("link", { name: /Admin Console/i })[1]!);
+    expect(await screen.findByText("Admin Outlet")).toBeInTheDocument();
+    unmount();
+
+    render(
+      <MemoryRouter initialEntries={["/forbidden"]}>
+        <Routes>
+          <Route path="/forbidden" element={<ForbiddenPage />} />
+          <Route path="/admin" element={<div>Admin Home</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await user.click(screen.getByRole("link", { name: /Return to your dashboard/i }));
+    expect(await screen.findByText("Admin Home")).toBeInTheDocument();
+  });
 });

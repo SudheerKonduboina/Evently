@@ -115,4 +115,26 @@ describe("useAuthStore", () => {
     expect(useAuthStore.getState().accessToken).toBeNull();
     expect(useAuthStore.getState().user).toBeNull();
   });
+
+  it("ignores delayed refresh errors after logout and clears recoveryError via reset", async () => {
+    let resolveFail!: () => void;
+    const delayed = new Promise<void>((resolve) => {
+      resolveFail = resolve;
+    });
+
+    server.use(
+      http.post(`${TEST_API_BASE}/auth/refresh`, async () => {
+        await delayed;
+        return HttpResponse.error();
+      }),
+    );
+
+    const refreshPromise = useAuthStore.getState().initializeSession();
+    useAuthStore.getState().resetAuth();
+    resolveFail();
+    await refreshPromise;
+
+    expect(useAuthStore.getState().status).toBe("unauthenticated");
+    expect(useAuthStore.getState().recoveryError).toBeNull();
+  });
 });

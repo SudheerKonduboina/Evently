@@ -276,4 +276,195 @@ describe("Administrator event management and QR verification", () => {
     await user.click(screen.getByRole("button", { name: /Clear/i }));
     expect(screen.queryByText("BK-AUTO-9999")).not.toBeInTheDocument();
   });
+
+  it("validates oversized images, negative price/seats, and edit load failure recovery on AdminEventFormPage", async () => {
+    const user = userEvent.setup();
+
+    server.use(
+      http.get(`${TEST_API_BASE}/events/missing-evt`, () => {
+        return HttpResponse.json(
+          {
+            success: false,
+            error: { code: "EVENT_NOT_FOUND", message: "The requested event was not found.", details: [] },
+          },
+          { status: 404 },
+        );
+      }),
+    );
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={["/admin/events/missing-evt/edit"]}>
+        <Routes>
+          <Route path="/admin/events/:eventId/edit" element={<AdminEventFormPage mode="edit" />} />
+          <Route path="/admin/events" element={<div>Admin Events Back</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText(/The requested event was not found\./i)).toBeInTheDocument();
+    unmount();
+
+    render(
+      <MemoryRouter initialEntries={["/admin/events/new"]}>
+        <Routes>
+          <Route path="/admin/events/new" element={<AdminEventFormPage mode="create" />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    // Oversized image (>5 MB) is blocked client-side before upload
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    const oversized = new File([new Uint8Array(6 * 1024 * 1024)], "huge.png", {
+      type: "image/png",
+    });
+    await user.upload(fileInput, oversized);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/must not exceed 5 MB/i);
+
+    // Negative price validation
+    await user.type(screen.getByLabelText(/Event code/i), "NEG-01");
+    await user.type(screen.getByLabelText(/Event name/i), "Negative Test");
+    await user.type(screen.getByLabelText(/Venue/i), "Arena");
+    await user.type(screen.getByLabelText(/Date & time/i), "2027-07-10T10:30");
+    await user.clear(screen.getByLabelText(/Ticket price/i));
+    await user.type(screen.getByLabelText(/Ticket price/i), "-50");
+    await user.click(screen.getByRole("button", { name: /Create event/i }));
+    expect(
+      await screen.findByText(/Ticket price must be zero or positive/i),
+    ).toBeInTheDocument();
+
+    // Negative seats validation
+    await user.clear(screen.getByLabelText(/Ticket price/i));
+    await user.type(screen.getByLabelText(/Ticket price/i), "100");
+    await user.clear(screen.getByLabelText(/Initial seats/i));
+    await user.type(screen.getByLabelText(/Initial seats/i), "-5");
+    await user.click(screen.getByRole("button", { name: /Create event/i }));
+    expect(
+      await screen.findByText(/Initial seats must be a non-negative whole number/i),
+    ).toBeInTheDocument();
+  });
+
+  it("handles AdminEventsPage failure retry, empty state, and 204 event deletion", async () => {
+    const user = userEvent.setup();
+    let failInitial = true;
+
+    server.use(
+      http.get(`${TEST_API_BASE}/admin/events`, () => {
+        if (failInitial) {
+          failInitial = false;
+          return HttpResponse.error();
+        }
+        return HttpResponse.json({
+          success: true,
+          message: null,
+          data: [mockEventsList[0]!],
+          meta: { page: 1, page_size: 20, total_items: 1, total_pages: 1 },
+        });
+      }),
+      http.delete(`${TEST_API_BASE}/events/${mockEventsList[0]!.id}`, () => {
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+
+    render(
+      <MemoryRouter initialEntries={["/admin/events"]}>
+        <Routes>
+          <Route path="/admin/events" element={<AdminEventsPage />} />
+          <Route path="/admin/events/new" element={<div>New Event View</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText(/Could not load admin events/i)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Try again/i }));
+    expect((await screen.findAllByText("Cloud Native Summit India")).length).toBeGreaterThanOrEqual(
+      1,
+    );
+
+    await user.click(screen.getAllByRole("button", { name: /^Delete$/i })[0]!);
+    await user.click(screen.getByRole("button", { name: /Confirm delete/i }));
+    expect(await screen.findByText(/No events found/i)).toBeInTheDocument();
+  });
+
+  it("handles cancelled QR verification result with partial metadata and HTTP verification failures", async () => {
+    const user = userEvent.setup();
+    let failVerify = true;
+
+    server.use(
+      http.post(`${TEST_API_BASE}/tickets/verify`, () => {
+        if (failVerify) {
+          failVerify = false;
+          return HttpResponse.error();
+        }
+        return HttpResponse.json({
+          success: true,
+          message: null,
+          data: {
+            is_valid: false,
+            verification_status: "cancelled",
+            booking_reference: "BK-CANCEL-777",
+            event_name: null,
+            ticket_quantity: null,
+            event_datetime: null,
+            verified_at: "2026-12-11T12:00:00Z",
+            message: "Booking has been cancelled.",
+          },
+          meta: null,
+        });
+      }),
+    );
+
+    render(
+      <MemoryRouter>
+        <AdminVerifyTicketPage />
+      </MemoryRouter>,
+    );
+
+    await user.type(screen.getByLabelText(/QR ticket token/i), "cancelled-qr-token");
+    await user.click(screen.getByRole("button", { name: /Verify ticket/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Unable to reach the server/i);
+
+    await user.click(screen.getByRole("button", { name: /Verify ticket/i }));
+    expect(await screen.findByText("Ticket verification failed")).toBeInTheDocument();
+    expect(screen.getByText("BK-CANCEL-777")).toBeInTheDocument();
+    expect(screen.getByText("Booking has been cancelled.")).toBeInTheDocument();
+  });
+
+  it("preserves existing image if DELETE /api/events/:id/image fails in edit mode", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.get(`${TEST_API_BASE}/events/${mockEventsList[0]!.id}`, () => {
+        return HttpResponse.json({
+          success: true,
+          message: null,
+          data: {
+            ...mockEventsList[0]!,
+            media_id: "media-existing-1",
+            image_url: "/api/media/events/media-existing-1/cover",
+          },
+          meta: null,
+        });
+      }),
+      http.delete(`${TEST_API_BASE}/events/${mockEventsList[0]!.id}/image`, () => {
+        return HttpResponse.json(
+          {
+            success: false,
+            error: { code: "INTERNAL_ERROR", message: "Could not detach image.", details: [] },
+          },
+          { status: 500 },
+        );
+      }),
+    );
+
+    render(
+      <MemoryRouter initialEntries={[`/admin/events/${mockEventsList[0]!.id}/edit`]}>
+        <Routes>
+          <Route path="/admin/events/:eventId/edit" element={<AdminEventFormPage mode="edit" />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await user.click(await screen.findByRole("button", { name: /^Remove$/i }));
+    expect(await screen.findByText("Could not detach image.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Remove$/i })).toBeInTheDocument();
+  });
 });

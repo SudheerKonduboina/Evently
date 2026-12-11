@@ -174,4 +174,124 @@ describe("Authentication pages", () => {
       "An account with this email already exists.",
     );
   });
+
+  it("blocks external open-redirect and customer /admin returnTo paths, and handles network failures safely", async () => {
+    const user = userEvent.setup();
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={["/login?returnTo=https://evil.example/phish"]}>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/events" element={<div>Safe Customer Events</div>} />
+          <Route path="/bookings" element={<div>Safe Bookings</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await user.type(screen.getByLabelText(/Email address/i), "aarav@example.com");
+    await user.type(screen.getByLabelText(/^Password/i), "CorrectHorseBattery15");
+    await user.click(screen.getByRole("button", { name: /Sign in/i }));
+
+    expect(await screen.findByText("Safe Customer Events")).toBeInTheDocument();
+    unmount();
+
+    // Customer trying to redirect to /admin after login lands safely on /events
+    useAuthStore.getState().resetAuth();
+    const { unmount: unmountAdminReturn } = render(
+      <MemoryRouter initialEntries={["/login?returnTo=%2Fadmin%2Fevents"]}>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/events" element={<div>Safe Customer Events</div>} />
+          <Route path="/admin/events" element={<div>Restricted Admin</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await user.type(screen.getByLabelText(/Email address/i), "aarav@example.com");
+    await user.type(screen.getByLabelText(/^Password/i), "CorrectHorseBattery15");
+    await user.click(screen.getByRole("button", { name: /Sign in/i }));
+
+    expect(await screen.findByText("Safe Customer Events")).toBeInTheDocument();
+    unmountAdminReturn();
+
+    // Network failure preserves email input and allows clean retry
+    useAuthStore.getState().resetAuth();
+    server.use(
+      http.post(`${TEST_API_BASE}/auth/login`, () => HttpResponse.error()),
+    );
+    render(
+      <MemoryRouter initialEntries={["/login"]}>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const emailField = screen.getByLabelText(/Email address/i);
+    await user.type(emailField, "aarav@example.com");
+    await user.type(screen.getByLabelText(/^Password/i), "CorrectHorseBattery15");
+    await user.click(screen.getByRole("button", { name: /Sign in/i }));
+
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(emailField).toHaveValue("aarav@example.com");
+    expect(useAuthStore.getState().status).toBe("unauthenticated");
+  });
+
+  it("validates empty LoginPage fields without sending API requests", async () => {
+    const user = userEvent.setup();
+    let loginCalls = 0;
+    server.use(
+      http.post(`${TEST_API_BASE}/auth/login`, () => {
+        loginCalls += 1;
+        return HttpResponse.json({}, { status: 401 });
+      }),
+    );
+
+    render(
+      <MemoryRouter initialEntries={["/login"]}>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole("button", { name: /Sign in/i }));
+    expect(await screen.findByText(/Enter a valid email address/i)).toBeInTheDocument();
+    expect(loginCalls).toBe(0);
+  });
+
+  it("validates empty RegisterPage submit without API calls and prefills LoginPage registeredEmail", async () => {
+    const user = userEvent.setup();
+    let registerCalls = 0;
+    server.use(
+      http.post(`${TEST_API_BASE}/auth/register`, () => {
+        registerCalls += 1;
+        return HttpResponse.json({}, { status: 201 });
+      }),
+    );
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={["/register"]}>
+        <Routes>
+          <Route path="/register" element={<RegisterPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole("button", { name: /Create account/i }));
+    expect(await screen.findByText(/at least 2 characters/i)).toBeInTheDocument();
+    expect(registerCalls).toBe(0);
+    unmount();
+
+    render(
+      <MemoryRouter
+        initialEntries={[{ pathname: "/login", state: { registeredEmail: "prefilled@example.com" } }]}
+      >
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.getByLabelText(/Email address/i)).toHaveValue("prefilled@example.com");
+  });
 });

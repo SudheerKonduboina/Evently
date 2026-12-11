@@ -99,4 +99,46 @@ describe("RouteGuards", () => {
     );
     expect(screen.getByText("Admin Login Redirect")).toBeInTheDocument();
   });
+
+  it("renders session loading screen on ProtectedRoute, AdminRoute, and GuestRoute while initializing", () => {
+    useAuthStore.setState({ status: "initializing", user: null, accessToken: null });
+
+    const { unmount: unmountProtected } = render(
+      <MemoryRouter initialEntries={["/bookings"]}>
+        <Routes>
+          <Route element={<ProtectedRoute />}>
+            <Route path="/bookings" element={<div>Private Bookings</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.getByText(/Verifying session/i)).toBeInTheDocument();
+    expect(screen.queryByText("Private Bookings")).not.toBeInTheDocument();
+    unmountProtected();
+
+    const { unmount: unmountAdmin } = render(
+      <MemoryRouter initialEntries={["/admin"]}>
+        <Routes>
+          <Route element={<AdminRoute />}>
+            <Route path="/admin" element={<div>Admin Secret</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.getByText(/Verifying session/i)).toBeInTheDocument();
+    expect(screen.queryByText("Admin Secret")).not.toBeInTheDocument();
+    unmountAdmin();
+
+    render(
+      <MemoryRouter initialEntries={["/login"]}>
+        <Routes>
+          <Route element={<GuestRoute />}>
+            <Route path="/login" element={<div>Login View</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.getByText(/Verifying session/i)).toBeInTheDocument();
+    expect(screen.queryByText("Login View")).not.toBeInTheDocument();
+  });
 });

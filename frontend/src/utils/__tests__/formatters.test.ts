@@ -14,6 +14,7 @@ describe("formatters", () => {
   it("formats INR currency consistently", () => {
     expect(formatCurrency("1500.00")).toContain("1,500.00");
     expect(formatCurrency(250)).toContain("250.00");
+    expect(formatCurrency(0)).toContain("0.00");
     expect(formatCurrency("invalid")).toBe("INR 0.00");
   });
 

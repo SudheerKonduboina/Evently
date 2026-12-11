@@ -375,4 +375,238 @@ describe("Events discovery, search filters, and details", () => {
     expect(screen.getByText("Fast Target Summit")).toBeInTheDocument();
     expect(screen.queryByText("Slow Obsolete Event")).not.toBeInTheDocument();
   });
+
+  it("shows distinct unfiltered empty state, validates inverted ranges, and guards against XSS/stale search", async () => {
+    const user = userEvent.setup();
+    let resolveDelayedMusic!: () => void;
+    const delayedMusic = new Promise<void>((resolve) => {
+      resolveDelayedMusic = resolve;
+    });
+
+    server.use(
+      http.get(`${TEST_API_BASE}/events`, () => {
+        return HttpResponse.json({
+          success: true,
+          message: null,
+          data: [],
+          meta: { page: 1, page_size: 12, total_items: 0, total_pages: 0 },
+        });
+      }),
+    );
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={["/events"]}>
+        <Routes>
+          <Route path="/events" element={<EventsDiscoveryPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText(/No upcoming events yet/i)).toBeInTheDocument();
+    unmount();
+
+    // Test inverted price range, stale response ordering, and XSS text escaping
+    const searchHits: string[] = [];
+    server.use(
+      http.get(`${TEST_API_BASE}/events`, () => {
+        return HttpResponse.json({
+          success: true,
+          message: null,
+          data: [
+            {
+              ...mockEventsList[0]!,
+              name: '<img src=x onerror="alert(1)"> Summit',
+              ticket_price: "0.00",
+            },
+          ],
+          meta: { page: 1, page_size: 12, total_items: 1, total_pages: 1 },
+        });
+      }),
+      http.get(`${TEST_API_BASE}/events/search`, async ({ request }) => {
+        const url = new URL(request.url);
+        const queryName = url.searchParams.get("name") ?? "";
+        const minPrice = url.searchParams.get("min_price");
+        const maxPrice = url.searchParams.get("max_price");
+        searchHits.push(url.search);
+        if (minPrice === "500" && maxPrice === "100") {
+          return HttpResponse.json(
+            {
+              success: false,
+              error: {
+                code: "REQUEST_VALIDATION_FAILED",
+                message: "Minimum price cannot exceed maximum price.",
+                details: [],
+              },
+            },
+            { status: 422 },
+          );
+        }
+        if (queryName === "music") {
+          await delayedMusic;
+          return HttpResponse.json({
+            success: true,
+            message: null,
+            data: [{ ...mockEventsList[0]!, id: "stale-music", name: "Stale Music Fest" }],
+            meta: { page: 1, page_size: 12, total_items: 1, total_pages: 1 },
+          });
+        }
+        return HttpResponse.json({
+          success: true,
+          message: null,
+          data: [{ ...mockEventsList[0]!, id: "fresh-conf", name: "Fresh Conference Match" }],
+          meta: { page: 1, page_size: 12, total_items: 1, total_pages: 1 },
+        });
+      }),
+    );
+
+    render(
+      <MemoryRouter initialEntries={["/events"]}>
+        <Routes>
+          <Route path="/events" element={<EventsDiscoveryPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    // Event name containing HTML/script payload renders strictly as text, never an <img> tag
+    expect(await screen.findByText('<img src=x onerror="alert(1)"> Summit')).toBeInTheDocument();
+    expect(document.querySelector('img[src="x"]')).toBeNull();
+
+    // Zero minimum price preserved & inverted range shows validation error cleanly
+    fireEvent.change(screen.getByLabelText(/Min price \(INR\)/i), { target: { value: "500" } });
+    fireEvent.change(screen.getByLabelText(/Max price \(INR\)/i), { target: { value: "100" } });
+    expect(
+      await screen.findByText(/Minimum price cannot exceed maximum price/i),
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Min price \(INR\)/i), { target: { value: "0" } });
+    fireEvent.change(screen.getByLabelText(/Max price \(INR\)/i), { target: { value: "" } });
+    await waitFor(() => {
+      expect(searchHits.some((q) => q.includes("min_price=0"))).toBe(true);
+    });
+
+    // Stale search response protection ("conference" finishes before delayed "music")
+    const nameInput = screen.getByLabelText(/Search by event name/i);
+    await user.clear(nameInput);
+    fireEvent.change(nameInput, { target: { value: "music" } });
+    await waitFor(() => expect(searchHits.some((q) => q.includes("name=music"))).toBe(true));
+
+    fireEvent.change(nameInput, { target: { value: "conference" } });
+    expect(await screen.findByText("Fresh Conference Match")).toBeInTheDocument();
+
+    resolveDelayedMusic();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getByText("Fresh Conference Match")).toBeInTheDocument();
+    expect(screen.queryByText("Stale Music Fest")).not.toBeInTheDocument();
+  });
+
+  it("renders started-event unavailability banner on EventDetailsPage without crashing", async () => {
+    server.use(
+      http.get(`${TEST_API_BASE}/events/${mockEventsList[0]!.id}`, () => {
+        return HttpResponse.json({
+          success: true,
+          message: null,
+          data: {
+            ...mockEventsList[0]!,
+            description: null,
+            status: "started",
+            is_bookable: false,
+          },
+          meta: null,
+        });
+      }),
+    );
+
+    render(
+      <MemoryRouter initialEntries={[`/events/${mockEventsList[0]!.id}`]}>
+        <Routes>
+          <Route path="/events/:eventId" element={<EventDetailsPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(
+      await screen.findByText(/This event has already started and is no longer open for booking\./i),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Booking unavailable$/i })).toBeDisabled();
+  });
+
+  it("renders sold-out warning banner on EventDetailsPage when seats_available is 0", async () => {
+    server.use(
+      http.get(`${TEST_API_BASE}/events/${mockEventsList[0]!.id}`, () => {
+        return HttpResponse.json({
+          success: true,
+          message: null,
+          data: {
+            ...mockEventsList[0]!,
+            seats_available: 0,
+            status: "sold_out",
+            is_bookable: false,
+          },
+          meta: null,
+        });
+      }),
+    );
+
+    render(
+      <MemoryRouter initialEntries={[`/events/${mockEventsList[0]!.id}`]}>
+        <Routes>
+          <Route path="/events/:eventId" element={<EventDetailsPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText(/This event is currently sold out\./i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Booking unavailable$/i })).toBeDisabled();
+  });
+
+  it("supports date_from/date_to filters, venue search, active filter chip dismissal, and mobile filter toggle", async () => {
+    const user = userEvent.setup();
+    const capturedParams: string[] = [];
+
+    server.use(
+      http.get(`${TEST_API_BASE}/events/search`, ({ request }) => {
+        const url = new URL(request.url);
+        capturedParams.push(url.search);
+        return HttpResponse.json({
+          success: true,
+          message: null,
+          data: [mockEventsList[0]!],
+          meta: { page: 1, page_size: 12, total_items: 1, total_pages: 1 },
+        });
+      }),
+    );
+
+    render(
+      <MemoryRouter initialEntries={["/events"]}>
+        <Routes>
+          <Route path="/events" element={<EventsDiscoveryPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("Cloud Native Summit India")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /^Filters$/i }));
+    expect(screen.getByRole("button", { name: /^Hide filters$/i })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/From date/i), { target: { value: "2027-05-01" } });
+    fireEvent.change(screen.getByLabelText(/To date/i), { target: { value: "2027-05-31" } });
+    await user.type(screen.getByLabelText(/Search by venue/i), "Bengaluru");
+    await user.click(screen.getByRole("button", { name: /^Conference$/i }));
+
+    await waitFor(() => {
+      const latest = capturedParams.at(-1) ?? "";
+      expect(latest).toContain("date_from=2027-05-01");
+      expect(latest).toContain("date_to=2027-05-31");
+      expect(latest).toContain("venue=Bengaluru");
+      expect(latest).toContain("category=conference");
+    });
+
+    // Remove category filter via its active filter chip
+    await user.click(screen.getByRole("button", { name: /Category: Conference/i }));
+    await waitFor(() => {
+      expect(capturedParams.at(-1)).not.toContain("category=conference");
+    });
+  });
 });

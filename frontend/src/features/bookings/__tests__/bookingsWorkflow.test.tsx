@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BookEventDialog } from "../components/BookEventDialog";
+import { BookingDetailsPage } from "../pages/BookingDetailsPage";
 import { MyBookingsPage } from "../pages/MyBookingsPage";
 import { downloadBookingTicketPdf } from "../services/bookings.service";
 import { ToastContainer } from "../../../components/feedback/ToastContainer";
@@ -335,5 +336,331 @@ describe("Booking workflow, confirmation, cancellation, and PDF ticket download"
 
     expect(createObjectUrlSpy).not.toHaveBeenCalled();
     createObjectUrlSpy.mockRestore();
+  });
+
+  it("handles MyBookingsPage empty/error states, cancel dismissal, duplicate cancel 409, and BookingDetailsPage recovery", async () => {
+    const user = userEvent.setup();
+    let cancelCalls = 0;
+
+    // 1. Network error -> Retry -> Empty state
+    let failOnce = true;
+    server.use(
+      http.get(`${TEST_API_BASE}/bookings/me`, () => {
+        if (failOnce) {
+          failOnce = false;
+          return HttpResponse.error();
+        }
+        return HttpResponse.json({
+          success: true,
+          message: null,
+          data: [],
+          meta: { page: 1, page_size: 10, total_items: 0, total_pages: 0 },
+        });
+      }),
+    );
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={["/bookings"]}>
+        <Routes>
+          <Route path="/bookings" element={<MyBookingsPage />} />
+          <Route path="/events" element={<div>Explore Events Page</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText(/Could not load bookings/i)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Try again/i }));
+    expect(await screen.findByText(/No bookings yet/i)).toBeInTheDocument();
+    unmount();
+
+    // 2. Dismissing cancellation dialog triggers zero API calls; 409 already-cancelled errors safely
+    server.use(
+      http.get(`${TEST_API_BASE}/bookings/me`, () => {
+        return HttpResponse.json({
+          success: true,
+          message: null,
+          data: [
+            {
+              ...mockBookingsList[0]!,
+              event_name: '<script>alert("xss")</script> Safe Title',
+            },
+          ],
+          meta: { page: 1, page_size: 10, total_items: 1, total_pages: 1 },
+        });
+      }),
+      http.post(`${TEST_API_BASE}/bookings/${mockBookingsList[0]!.id}/cancel`, () => {
+        cancelCalls += 1;
+        return HttpResponse.json(
+          {
+            success: false,
+            error: {
+              code: "BOOKING_ALREADY_CANCELLED",
+              message: "This booking has already been cancelled.",
+              details: [],
+            },
+          },
+          { status: 409 },
+        );
+      }),
+    );
+
+    const { unmount: unmountCancel } = render(
+      <MemoryRouter initialEntries={["/bookings"]}>
+        <Routes>
+          <Route
+            path="/bookings"
+            element={
+              <>
+                <MyBookingsPage />
+                <ToastContainer />
+              </>
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('<script>alert("xss")</script> Safe Title')).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Cancel booking/i }));
+    await user.click(screen.getByRole("button", { name: /Keep booking/i }));
+    expect(cancelCalls).toBe(0);
+
+    await user.click(screen.getByRole("button", { name: /Cancel booking/i }));
+    await user.click(screen.getByRole("button", { name: /Confirm cancellation/i }));
+    expect(
+      await screen.findByText("This booking has already been cancelled."),
+    ).toBeInTheDocument();
+    unmountCancel();
+
+    // 3. BookingDetailsPage 404 retry -> valid details + invalid content-type PDF download toast
+    let rejectBookingFetch = true;
+    server.use(
+      http.get(`${TEST_API_BASE}/bookings/${mockBookingsList[0]!.id}`, () => {
+        if (rejectBookingFetch) {
+          rejectBookingFetch = false;
+          return HttpResponse.json(
+            {
+              success: false,
+              error: { code: "BOOKING_NOT_FOUND", message: "Booking not found.", details: [] },
+            },
+            { status: 404 },
+          );
+        }
+        return HttpResponse.json({
+          success: true,
+          message: null,
+          data: mockBookingsList[0]!,
+          meta: null,
+        });
+      }),
+      http.get(`${TEST_API_BASE}/bookings/${mockBookingsList[0]!.id}/ticket`, () => {
+        return HttpResponse.json({ unexpected: true }, { status: 200 });
+      }),
+    );
+
+    render(
+      <MemoryRouter initialEntries={[`/bookings/${mockBookingsList[0]!.id}`]}>
+        <Routes>
+          <Route
+            path="/bookings/:bookingId"
+            element={
+              <>
+                <BookingDetailsPage />
+                <ToastContainer />
+              </>
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("Booking not found.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Try again/i }));
+    expect(await screen.findByText(mockBookingsList[0]!.booking_reference)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Download PDF ticket/i }));
+    expect(
+      await screen.findByText(/Received an unexpected ticket response format/i),
+    ).toBeInTheDocument();
+  });
+
+  it("filters and sorts MyBookingsPage, rejects fractional quantities, and shows authoritative price changes", async () => {
+    const user = userEvent.setup();
+    const seenQueries: string[] = [];
+
+    server.use(
+      http.get(`${TEST_API_BASE}/bookings/me`, ({ request }) => {
+        const url = new URL(request.url);
+        seenQueries.push(url.search);
+        return HttpResponse.json({
+          success: true,
+          message: null,
+          data: mockBookingsList,
+          meta: { page: 1, page_size: 10, total_items: 1, total_pages: 1 },
+        });
+      }),
+      http.post(`${TEST_API_BASE}/events/${mockEventsList[0]!.id}/book`, () => {
+        return HttpResponse.json(
+          {
+            success: true,
+            message: "Booking confirmed.",
+            data: {
+              ...mockBookingsList[0]!,
+              tickets: 2,
+              total_price: "3600.00",
+            },
+            meta: null,
+          },
+          { status: 201 },
+        );
+      }),
+    );
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={["/bookings"]}>
+        <Routes>
+          <Route path="/bookings" element={<MyBookingsPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText(mockBookingsList[0]!.booking_reference)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^Confirmed$/i }));
+    await user.selectOptions(screen.getByLabelText(/^Sort$/i), "asc");
+    await user.type(screen.getByLabelText(/Filter displayed bookings/i), "Cloud Native");
+    await user.click(screen.getByRole("button", { name: mockBookingsList[0]!.booking_reference }));
+
+    await waitFor(() => {
+      expect(seenQueries.some((q) => q.includes("status=confirmed"))).toBe(true);
+      expect(seenQueries.some((q) => q.includes("sort_order=asc"))).toBe(true);
+    });
+    unmount();
+
+    // Fractional quantity validation & authoritative price display in BookEventDialog
+    render(
+      <MemoryRouter>
+        <BookEventDialog event={mockEventsList[0]!} isOpen onClose={vi.fn()} />
+      </MemoryRouter>,
+    );
+    const qtyInput = screen.getByLabelText(/Number of tickets/i);
+    await user.clear(qtyInput);
+    await user.type(qtyInput, "1.5");
+    await user.click(screen.getByRole("button", { name: /Confirm booking/i }));
+    expect(await screen.findByText(/whole number of tickets/i)).toBeInTheDocument();
+
+    await user.clear(qtyInput);
+    await user.type(qtyInput, "2");
+    await user.click(screen.getByRole("button", { name: /Increase ticket quantity/i }));
+    await user.click(screen.getByRole("button", { name: /Confirm booking/i }));
+    expect(await screen.findByText(/3,600\.00/)).toBeInTheDocument();
+  });
+
+  it("rotates Idempotency-Key if quantity changes after uncertain 503 and hides download on cancelled BookingDetailsPage", async () => {
+    const user = userEvent.setup();
+    const submittedKeys: Array<string | null> = [];
+    let attempt = 0;
+
+    server.use(
+      http.post(`${TEST_API_BASE}/events/${mockEventsList[0]!.id}/book`, ({ request }) => {
+        attempt += 1;
+        submittedKeys.push(request.headers.get("Idempotency-Key"));
+        if (attempt === 1) {
+          return HttpResponse.json(
+            {
+              success: false,
+              error: { code: "DATABASE_UNAVAILABLE", message: "Temporary timeout", details: [] },
+            },
+            { status: 503 },
+          );
+        }
+        return HttpResponse.json(
+          {
+            success: true,
+            message: "Booked.",
+            data: { ...mockBookingsList[0]!, can_download_ticket: true },
+            meta: null,
+          },
+          { status: 201 },
+        );
+      }),
+      http.get(`${TEST_API_BASE}/bookings/${mockBookingsList[0]!.id}/ticket`, () => {
+        return HttpResponse.error();
+      }),
+      http.get(`${TEST_API_BASE}/bookings/${mockBookingsList[0]!.id}`, () => {
+        return HttpResponse.json({
+          success: true,
+          message: null,
+          data: {
+            ...mockBookingsList[0]!,
+            status: "cancelled",
+            can_cancel: false,
+            can_download_ticket: false,
+            cancelled_at: "2026-12-11T10:00:00Z",
+          },
+          meta: null,
+        });
+      }),
+    );
+
+    const { unmount } = render(
+      <MemoryRouter>
+        <BookEventDialog event={mockEventsList[0]!} isOpen onClose={vi.fn()} />
+        <ToastContainer />
+      </MemoryRouter>,
+    );
+
+    const qtyInput = screen.getByLabelText(/Number of tickets/i);
+    await user.click(screen.getByRole("button", { name: /Confirm booking/i }));
+    expect(await screen.findByText(/Open My Bookings/i)).toBeInTheDocument();
+
+    // Changing ticket quantity clears uncertainOutcome and rotates Idempotency-Key
+    await user.clear(qtyInput);
+    await user.type(qtyInput, "2");
+    await user.click(screen.getByRole("button", { name: /Confirm booking/i }));
+    expect(await screen.findByText("Reservation completed")).toBeInTheDocument();
+    expect(submittedKeys).toHaveLength(2);
+    expect(submittedKeys[1]).not.toBe(submittedKeys[0]);
+
+    await user.click(screen.getByRole("button", { name: /Download PDF ticket/i }));
+    expect(await screen.findByText(/Ticket download failed/i)).toBeInTheDocument();
+    unmount();
+
+    // Cancelled BookingDetailsPage hides Download PDF ticket and shows Cancelled badge
+    render(
+      <MemoryRouter initialEntries={[`/bookings/${mockBookingsList[0]!.id}`]}>
+        <Routes>
+          <Route path="/bookings/:bookingId" element={<BookingDetailsPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText("Cancelled")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Download PDF ticket/i })).not.toBeInTheDocument();
+  });
+
+  it("hides Download PDF ticket inside BookEventDialog when can_download_ticket is false", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post(`${TEST_API_BASE}/events/${mockEventsList[0]!.id}/book`, () => {
+        return HttpResponse.json(
+          {
+            success: true,
+            message: "Booked.",
+            data: { ...mockBookingsList[0]!, can_download_ticket: false },
+            meta: null,
+          },
+          { status: 201 },
+        );
+      }),
+    );
+
+    render(
+      <MemoryRouter>
+        <BookEventDialog event={mockEventsList[0]!} isOpen onClose={vi.fn()} />
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole("button", { name: /Confirm booking/i }));
+    expect(await screen.findByText("Reservation completed")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Download PDF ticket/i })).not.toBeInTheDocument();
   });
 });
