@@ -222,7 +222,8 @@ class AuthService:
             )
             raise InvalidTokenError()
 
-        assert user is not None
+        if user is None:
+            raise InvalidTokenError()
         access_token = self._tokens.create_access_token(user_id=user.id, role=user.role)
         logger.info(
             "Session token refreshed",

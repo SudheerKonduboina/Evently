@@ -9,6 +9,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Header, Query, Request
 from app.api.dependencies.authentication import get_current_user
 from app.api.dependencies.services import get_booking_service, get_event_service
 from app.core.constants import DEFAULT_PAGE, DEFAULT_PAGE_SIZE
+from app.exceptions.domain import CancellationNotAllowedError
 from app.modules.bookings.schemas import (
     BookingResponse,
     CancelBookingResponse,
@@ -176,7 +177,8 @@ def cancel_booking(
         booking_id=booking_id,
         user_id=current_user.id,
     )
-    assert cancelled.cancelled_at is not None
+    if cancelled.cancelled_at is None:
+        raise CancellationNotAllowedError("Booking cancellation could not be confirmed.")
     return SuccessResponse(
         message="Booking cancelled successfully.",
         data=CancelBookingResponse(

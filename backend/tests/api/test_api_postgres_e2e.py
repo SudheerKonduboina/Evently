@@ -36,7 +36,7 @@ def test_full_http_lifecycle_against_live_postgresql_without_fakes(tmp_path: Pat
     assert _LIVE_DB_URL is not None
     settings = build_test_settings(
         database_url=_LIVE_DB_URL,
-        media_storage_dir=str(tmp_path / "media"),
+        media_root=tmp_path,
         rate_limit_enabled=False,
     )
     engine = create_engine(_LIVE_DB_URL, pool_pre_ping=True)
