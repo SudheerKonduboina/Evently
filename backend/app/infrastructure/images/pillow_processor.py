@@ -118,7 +118,8 @@ class PillowImageProcessor:
                     raise ValidationDomainError("Image exceeds maximum safe pixel count.") from exc
                 except UnidentifiedImageError as exc:
                     raise UnsupportedImageFormatError() from exc
-                except OSError as exc:
+                except (OSError, SyntaxError, ValueError) as exc:
+                    # Pillow PNG verification raises SyntaxError on invalid CRC chunks.
                     raise ValidationDomainError("Corrupted or truncated image file.") from exc
         finally:
             Image.MAX_IMAGE_PIXELS = previous_max_pixels
