@@ -23,7 +23,9 @@ from app.database.engine import check_database_connectivity
 from app.database.unit_of_work import SqlAlchemyUnitOfWork
 from app.exceptions.domain import (
     BookingNotFoundError,
+    CancellationNotAllowedError,
     DuplicateEventCodeError,
+    EventAlreadyStartedError,
     EventHasActiveBookingsError,
     EventNotFoundError,
     InsufficientSeatsError,
@@ -564,5 +566,89 @@ def test_search_wildcard_escaping_and_ist_boundaries_in_postgres() -> None:
                 )
             ).fetchall()
             assert any("Execution Time:" in row[0] for row in explain_rows)
+    finally:
+        engine.dispose()
+
+
+@requires_postgres
+@pytest.mark.integration
+def test_started_event_boundaries_and_sql_inventory_consistency_audit_in_postgres() -> None:
+    assert _LIVE_DB_URL is not None
+    from tests.factories.fakes import FakeClock
+
+    engine = create_engine(_LIVE_DB_URL, pool_pre_ping=True)
+    session_factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    settings = build_test_settings(database_url=_LIVE_DB_URL)
+    start_instant = datetime(2031, 6, 15, 12, 0, tzinfo=ZoneInfo("UTC"))
+    clock = FakeClock(initial=start_instant - timedelta(hours=2))
+    hasher = Argon2PasswordHasher()
+
+    try:
+        with session_factory() as session:
+            admin = User(
+                id=uuid4(),
+                name="Boundary Admin",
+                email=f"boundary-admin-{uuid4()}@example.com",
+                password_hash=hasher.hash("AdminStrongPass123!"),
+                role=UserRole.ADMIN.value,
+                is_active=True,
+                created_at=clock.now(),
+                updated_at=clock.now(),
+            )
+            with SqlAlchemyUnitOfWork(session):
+                session.add(admin)
+
+            ev_svc = EventService(
+                unit_of_work_factory=lambda: SqlAlchemyUnitOfWork(session),
+                event_repository=SqlAlchemyEventRepository(session),
+                media_repository=SqlAlchemyMediaRepository(session),
+                clock=clock,
+                settings=settings,
+            )
+            bk_svc = BookingService(
+                unit_of_work_factory=lambda: SqlAlchemyUnitOfWork(session),
+                event_repository=SqlAlchemyEventRepository(session),
+                booking_repository=SqlAlchemyBookingRepository(session),
+                clock=clock,
+                settings=settings,
+            )
+            ev = ev_svc.create_event(
+                admin_id=admin.id,
+                event_code=f"BND-{uuid4().hex[:8].upper()}",
+                name="Exact Boundary Event",
+                description=None,
+                venue="Time Hall",
+                category="conference",
+                event_datetime=start_instant,
+                ticket_price=Decimal("500.00"),
+                seats_available=10,
+                media_id=None,
+            )
+            b = bk_svc.create_booking(user_id=admin.id, event_id=ev.id, tickets=3)
+            ev_id = ev.id
+            b_id = b.id
+            admin_id = admin.id
+
+            # Advance clock to exact start instant: booking & cancellation must both be rejected
+            clock.advance(hours=2)
+            with pytest.raises(EventAlreadyStartedError):
+                bk_svc.create_booking(user_id=admin_id, event_id=ev_id, tickets=1)
+            with pytest.raises(CancellationNotAllowedError):
+                bk_svc.cancel_booking(booking_id=b_id, user_id=admin_id)
+
+            # Execute exact SQL Inventory Consistency Audit query across entire test DB
+            audit_rows = session.execute(
+                text(
+                    "SELECT e.id, e.total_capacity, e.seats_available, "
+                    "COALESCE(SUM(b.tickets) FILTER (WHERE b.status = 'confirmed'), 0) "
+                    "AS confirmed_tickets "
+                    "FROM events e "
+                    "LEFT JOIN bookings b ON b.event_id = e.id "
+                    "GROUP BY e.id, e.total_capacity, e.seats_available "
+                    "HAVING e.total_capacity <> e.seats_available + "
+                    "COALESCE(SUM(b.tickets) FILTER (WHERE b.status = 'confirmed'), 0)"
+                )
+            ).fetchall()
+            assert audit_rows == []
     finally:
         engine.dispose()

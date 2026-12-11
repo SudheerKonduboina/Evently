@@ -28,6 +28,7 @@ from app.exceptions.domain import (
 )
 from app.modules.auth.repository import SqlAlchemyRefreshSessionRepository
 from app.modules.auth.service import AuthService
+from app.modules.bookings.models import Booking
 from app.modules.bookings.repository import SqlAlchemyBookingRepository
 from app.modules.bookings.service import BookingService
 from app.modules.events.repository import SqlAlchemyEventRepository
@@ -451,5 +452,166 @@ def test_concurrent_duplicate_event_code_add_seats_and_delete_vs_booking_in_post
         assert (del_res == "DELETED" and book_res == "EVENT_DELETED") or (
             del_res == "BLOCKED_BY_BOOKING" and book_res == "BOOKED"
         )
+    finally:
+        engine.dispose()
+
+
+@requires_postgres
+@pytest.mark.concurrency
+def test_high_concurrency_20_bookings_for_10_seats_and_cancel_vs_new_booking_in_postgres() -> None:
+    assert _LIVE_DB_URL is not None
+    engine = create_engine(_LIVE_DB_URL, pool_pre_ping=True, pool_size=15, max_overflow=10)
+    session_factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    settings = build_test_settings(database_url=_LIVE_DB_URL)
+    clock = UtcClock()
+
+    try:
+        with session_factory() as setup_session:
+            admin = User(
+                id=uuid4(),
+                name="Storm Admin",
+                email=f"storm-admin-{uuid4()}@example.com",
+                password_hash=Argon2PasswordHasher().hash("AdminStrongPass123!"),
+                role=UserRole.ADMIN.value,
+                is_active=True,
+                created_at=clock.now(),
+                updated_at=clock.now(),
+            )
+            with SqlAlchemyUnitOfWork(setup_session):
+                setup_session.add(admin)
+            admin_id = admin.id
+
+            ev_svc = EventService(
+                unit_of_work_factory=lambda: SqlAlchemyUnitOfWork(setup_session),
+                event_repository=SqlAlchemyEventRepository(setup_session),
+                media_repository=SqlAlchemyMediaRepository(setup_session),
+                clock=clock,
+                settings=settings,
+            )
+            storm_event = ev_svc.create_event(
+                admin_id=admin_id,
+                event_code=f"STORM-{uuid4().hex[:8].upper()}",
+                name="20-Thread Booking Storm",
+                description=None,
+                venue="Concurrency Arena",
+                category="sports",
+                event_datetime=clock.now() + timedelta(days=5),
+                ticket_price=Decimal("400.00"),
+                seats_available=10,
+                media_id=None,
+            )
+            storm_event_id = storm_event.id
+
+            race_event = ev_svc.create_event(
+                admin_id=admin_id,
+                event_code=f"CRACE-{uuid4().hex[:8].upper()}",
+                name="Cancel vs New Book",
+                description=None,
+                venue="Hall Z",
+                category="concert",
+                event_datetime=clock.now() + timedelta(days=5),
+                ticket_price=Decimal("500.00"),
+                seats_available=5,
+                media_id=None,
+            )
+            race_event_id = race_event.id
+
+            full_booking = BookingService(
+                unit_of_work_factory=lambda: SqlAlchemyUnitOfWork(setup_session),
+                event_repository=SqlAlchemyEventRepository(setup_session),
+                booking_repository=SqlAlchemyBookingRepository(setup_session),
+                clock=clock,
+                settings=settings,
+            ).create_booking(user_id=admin_id, event_id=race_event_id, tickets=5)
+            full_booking_id = full_booking.id
+
+        # 1. CON-B003: 20 independent PostgreSQL sessions race for 10 seats (1 ticket each)
+        storm_barrier = threading.Barrier(20)
+
+        def storm_book() -> tuple[str, str | None, str | None]:
+            storm_barrier.wait(timeout=15)
+            with session_factory() as s:
+                svc = BookingService(
+                    unit_of_work_factory=lambda: SqlAlchemyUnitOfWork(s),
+                    event_repository=SqlAlchemyEventRepository(s),
+                    booking_repository=SqlAlchemyBookingRepository(s),
+                    clock=clock,
+                    settings=settings,
+                )
+                try:
+                    b = svc.create_booking(user_id=admin_id, event_id=storm_event_id, tickets=1)
+                    return ("OK", str(b.id), b.booking_reference)
+                except InsufficientSeatsError:
+                    return ("FULL", None, None)
+
+        with ThreadPoolExecutor(max_workers=20) as pool:
+            futs = [pool.submit(storm_book) for _ in range(20)]
+            results = [f.result(timeout=30) for f in futs]
+
+        succeeded = [r for r in results if r[0] == "OK"]
+        rejected = [r for r in results if r[0] == "FULL"]
+        assert len(succeeded) == 10
+        assert len(rejected) == 10
+        assert len({r[1] for r in succeeded}) == 10
+        assert len({r[2] for r in succeeded}) == 10
+
+        with session_factory() as verify_session:
+            ev = SqlAlchemyEventRepository(verify_session).get_by_id(storm_event_id)
+            assert ev is not None
+            assert ev.seats_available == 0
+            assert ev.total_capacity == 10
+            conf_count = verify_session.execute(
+                select(func.count(Booking.id)).where(
+                    Booking.event_id == storm_event_id,
+                    Booking.status == "confirmed",
+                )
+            ).scalar_one()
+            assert int(conf_count) == 10
+
+        # 2. CON-B010: Cancel 5 tickets concurrently with new 3-ticket booking on 0-seat event
+        swap_barrier = threading.Barrier(2)
+
+        def swap_cancel() -> str:
+            swap_barrier.wait(timeout=10)
+            with session_factory() as s:
+                BookingService(
+                    unit_of_work_factory=lambda: SqlAlchemyUnitOfWork(s),
+                    event_repository=SqlAlchemyEventRepository(s),
+                    booking_repository=SqlAlchemyBookingRepository(s),
+                    clock=clock,
+                    settings=settings,
+                ).cancel_booking(booking_id=full_booking_id, user_id=admin_id)
+                return "CANCELLED"
+
+        def swap_book() -> str:
+            swap_barrier.wait(timeout=10)
+            with session_factory() as s:
+                svc = BookingService(
+                    unit_of_work_factory=lambda: SqlAlchemyUnitOfWork(s),
+                    event_repository=SqlAlchemyEventRepository(s),
+                    booking_repository=SqlAlchemyBookingRepository(s),
+                    clock=clock,
+                    settings=settings,
+                )
+                try:
+                    svc.create_booking(user_id=admin_id, event_id=race_event_id, tickets=3)
+                    return "BOOKED"
+                except InsufficientSeatsError:
+                    return "INSUFFICIENT"
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            cf = pool.submit(swap_cancel)
+            bf = pool.submit(swap_book)
+            assert cf.result(timeout=15) == "CANCELLED"
+            book_outcome = bf.result(timeout=15)
+
+        with session_factory() as final_session:
+            final_ev = SqlAlchemyEventRepository(final_session).get_by_id(race_event_id)
+            assert final_ev is not None
+            if book_outcome == "BOOKED":
+                assert final_ev.seats_available == 2
+            else:
+                assert book_outcome == "INSUFFICIENT"
+                assert final_ev.seats_available == 5
     finally:
         engine.dispose()
