@@ -13,6 +13,7 @@ from PIL import Image
 
 from app.exceptions.domain import (
     FileTooLargeError,
+    MediaNotFoundError,
     UnsupportedImageFormatError,
     ValidationDomainError,
 )
@@ -218,3 +219,41 @@ def test_pillow_exif_transpose_and_upload_db_failure_compensation(tmp_path: Path
         )
 
     assert list(tmp_path.rglob("*.webp")) == []
+
+
+@pytest.mark.unit
+def test_media_service_get_media_bytes_acl_and_variant_boundaries(tmp_path: Path) -> None:
+    settings = build_test_settings(media_root=tmp_path)
+    media_repo = FakeMediaRepository()
+    storage = LocalMediaStorage(tmp_path)
+    service = MediaService(
+        unit_of_work_factory=FakeUnitOfWork,
+        media_repository=media_repo,
+        storage=storage,
+        image_processor=PillowImageProcessor(settings=settings),
+        clock=FakeClock(),
+        settings=settings,
+    )
+
+    asset = service.upload_event_image(
+        admin_id=uuid4(),
+        raw_bytes=_make_image_bytes(fmt="PNG", size=(400, 300)),
+    )
+
+    with pytest.raises(MediaNotFoundError):
+        service.get_media_bytes(media_id=asset.id, variant="original", is_admin=True)
+    with pytest.raises(MediaNotFoundError):
+        service.get_media_bytes(media_id=uuid4(), variant="cover", is_admin=True)
+    with pytest.raises(MediaNotFoundError):
+        service.get_media_bytes(media_id=asset.id, variant="cover", is_admin=False)
+
+    content, content_type, is_public = service.get_media_bytes(
+        media_id=asset.id, variant="thumbnail", is_admin=True
+    )
+    assert content_type == "image/webp"
+    assert is_public is False
+    assert len(content) > 0
+
+    storage.delete(asset.cover_storage_key)
+    with pytest.raises(MediaNotFoundError):
+        service.get_media_bytes(media_id=asset.id, variant="cover", is_admin=True)

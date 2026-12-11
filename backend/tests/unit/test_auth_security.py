@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import jwt as pyjwt
 import pytest
+from pydantic import ValidationError
 
 from app.core.constants import UserRole
 from app.core.security.password_hasher import Argon2PasswordHasher
@@ -18,6 +19,7 @@ from app.exceptions.domain import (
     InvalidTokenError,
     TokenExpiredError,
 )
+from app.modules.auth.schemas import RegisterRequest
 from app.modules.auth.service import AuthService
 from app.modules.users.models import User
 from tests.factories.fakes import (
@@ -233,3 +235,49 @@ def test_user_model_defaults_to_standard_user_role() -> None:
         password_hash="$argon2id$stub",
     )
     assert user.role is None or user.role == UserRole.USER.value
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("bad_password", ["short-pass-14!", "x" * 129, "               "])
+def test_register_schema_enforces_password_length_and_blank_boundaries(bad_password: str) -> None:
+    with pytest.raises(ValidationError):
+        RegisterRequest(
+            name="Boundary User",
+            email="boundary@example.com",
+            password=bad_password,
+        )
+
+    with pytest.raises(ValidationError):
+        RegisterRequest(
+            name="   ",
+            email="blankname@example.com",
+            password="ValidPassphraseWith15Chars",
+        )
+
+    passphrase = "  pass phrase with spaces 2027  "
+    valid_req = RegisterRequest(
+        name="  Alice  ",
+        email="alice.space@example.com",
+        password=passphrase,
+    )
+    assert valid_req.name == "Alice"
+    assert valid_req.password == passphrase
+
+
+@pytest.mark.unit
+def test_auth_service_user_lookup_and_password_length_exact_boundaries() -> None:
+    service, _, _, _, _, _ = _build_auth_service()
+    min_user = service.register(
+        name="Min Pass User",
+        email="minpass@example.com",
+        password="A" * 15,
+    )
+    assert service.get_user_by_id(min_user.id) is not None
+    assert service.get_user_by_id(uuid4()) is None
+
+    max_user = service.register(
+        name="Max Pass User",
+        email="maxpass@example.com",
+        password="B" * 128,
+    )
+    assert service.login(email="maxpass@example.com", password="B" * 128).user.id == max_user.id

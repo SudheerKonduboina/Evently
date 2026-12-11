@@ -124,3 +124,30 @@ def test_smtp_email_sender_uses_starttls_and_timeout() -> None:
         smtp_instance.starttls.assert_called_once()
         smtp_instance.login.assert_called_once_with("sender@example.com", "app-password")
         smtp_instance.send_message.assert_called_once()
+
+
+@pytest.mark.unit
+def test_notification_service_skips_dispatch_when_email_disabled() -> None:
+    settings = build_test_settings(email_enabled=False, email_backend="fake")
+    fake_sender = FakeEmailSender()
+    service = NotificationService(
+        settings=settings,
+        sender=fake_sender,
+        renderer=JinjaEmailTemplateRenderer(),
+    )
+
+    service.send_welcome_email(customer_name="Alex", recipient_email="alex@example.com")
+    service.send_booking_confirmation(
+        customer_name="Alex",
+        recipient_email="alex@example.com",
+        booking_reference="BKG-DISABLED01",
+        event_name="Summit",
+        event_code="SUM-01",
+        event_venue="Hall",
+        event_datetime=FakeClock().now() + timedelta(days=2),
+        tickets=1,
+        unit_price=Decimal("500.00"),
+        total_price=Decimal("500.00"),
+        currency="INR",
+    )
+    assert fake_sender.sent_messages == []

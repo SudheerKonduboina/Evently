@@ -304,3 +304,112 @@ def test_update_delete_and_add_seats_preserve_invariants() -> None:
     with pytest.raises(EventNotFoundError):
         service.get_event(second.id)
     assert isinstance(clock.now(), datetime)
+
+
+@pytest.mark.unit
+def test_event_service_validation_boundaries_and_missing_targets() -> None:
+    service, _, _, _, clock = _build_event_service()
+    admin_id = uuid4()
+    future = clock.now() + timedelta(days=5)
+
+    with pytest.raises(ValidationDomainError):
+        service.create_event(
+            admin_id=admin_id,
+            event_code="CAT-01",
+            name="Bad Category",
+            description=None,
+            venue="Hall",
+            category="opera",
+            event_datetime=future,
+            ticket_price=Decimal("100.00"),
+            seats_available=10,
+            media_id=None,
+        )
+    with pytest.raises(ValidationDomainError):
+        service.create_event(
+            admin_id=admin_id,
+            event_code="NEG-PRICE",
+            name="Negative Price",
+            description=None,
+            venue="Hall",
+            category="conference",
+            event_datetime=future,
+            ticket_price=Decimal("-1.00"),
+            seats_available=10,
+            media_id=None,
+        )
+    with pytest.raises(ValidationDomainError):
+        service.create_event(
+            admin_id=admin_id,
+            event_code="NEG-SEATS",
+            name="Negative Seats",
+            description=None,
+            venue="Hall",
+            category="conference",
+            event_datetime=future,
+            ticket_price=Decimal("100.00"),
+            seats_available=-1,
+            media_id=None,
+        )
+
+    event = service.create_event(
+        admin_id=admin_id,
+        event_code="BOUND-01",
+        name="Bound Event",
+        description=None,
+        venue="Hall",
+        category="conference",
+        event_datetime=future,
+        ticket_price=Decimal("250.00"),
+        seats_available=10,
+        media_id=None,
+    )
+
+    for bad_search in [
+        {"min_price": Decimal("-1.00")},
+        {"max_price": Decimal("-1.00")},
+        {"min_price": Decimal("500.00"), "max_price": Decimal("100.00")},
+        {"page": 0},
+        {"page_size": 500},
+    ]:
+        with pytest.raises(ValidationDomainError):
+            service.search_events(**bad_search)  # type: ignore[arg-type]
+
+    # Same-instant datetime search bounds + missing target operations
+    matched, total = service.search_events(date_from=future, date_to=future)
+    assert total == 1
+    assert matched[0].id == event.id
+
+    with pytest.raises(EventNotFoundError):
+        service.update_event(
+            event_id=uuid4(),
+            event_code="BOUND-01",
+            name="Missing",
+            description=None,
+            venue="Hall",
+            category="conference",
+            event_datetime=future,
+            ticket_price=Decimal("100.00"),
+            media_id=None,
+        )
+    with pytest.raises(MediaNotFoundError):
+        service.update_event(
+            event_id=event.id,
+            event_code="BOUND-01",
+            name="Bound Event",
+            description=None,
+            venue="Hall",
+            category="conference",
+            event_datetime=future,
+            ticket_price=Decimal("100.00"),
+            media_id=uuid4(),
+        )
+    with pytest.raises(EventNotFoundError):
+        service.delete_event(uuid4())
+    with pytest.raises(ValidationDomainError):
+        service.add_seats(event_id=event.id, seats=0)
+    with pytest.raises(EventNotFoundError):
+        service.add_seats(event_id=uuid4(), seats=5)
+
+    service.delete_event(event.id)
+    assert service.compute_lifecycle_status(event) == ("deleted", False)

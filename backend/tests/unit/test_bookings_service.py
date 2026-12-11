@@ -15,8 +15,10 @@ from app.exceptions.domain import (
     BookingNotFoundError,
     CancellationNotAllowedError,
     EventAlreadyStartedError,
+    EventNotFoundError,
     IdempotencyConflictError,
     InsufficientSeatsError,
+    ValidationDomainError,
 )
 from app.modules.bookings.service import BookingService, calculate_booking_total
 from app.modules.events.models import Event
@@ -170,3 +172,57 @@ def test_idempotency_key_returns_original_booking_and_rejects_mismatched_payload
             idempotency_key="retry-key-001",
         )
     assert event_repo.get_by_id(event.id).seats_available == 8
+
+
+@pytest.mark.unit
+def test_booking_service_exact_inventory_boundaries_and_my_bookings_views() -> None:
+    service, event_repo, _, _, clock, event = _make_booking_setup()
+    owner_id = uuid4()
+    other_id = uuid4()
+
+    with pytest.raises(ValidationDomainError):
+        service.create_booking(user_id=owner_id, event_id=event.id, tickets=0)
+    with pytest.raises(EventNotFoundError):
+        service.create_booking(user_id=owner_id, event_id=uuid4(), tickets=1)
+
+    # Exact inventory boundary: booking all 10 available seats leaves 0 remaining
+    full_booking = service.create_booking(
+        user_id=owner_id,
+        event_id=event.id,
+        tickets=10,
+        idempotency_key="exact-inv-key",
+    )
+    assert event_repo.get_by_id(event.id).seats_available == 0
+
+    # Expired idempotency key does not replay after 25 hours (next request rejects on 0 seats)
+    clock.advance(hours=25)
+    with pytest.raises(InsufficientSeatsError):
+        service.create_booking(
+            user_id=owner_id,
+            event_id=event.id,
+            tickets=1,
+            idempotency_key="exact-inv-key",
+        )
+
+    view = service.get_my_booking(booking_id=full_booking.id, user_id=owner_id)
+    assert view.can_cancel is True
+    assert view.can_download_ticket is True
+    assert view.event_has_started is False
+
+    with pytest.raises(BookingNotFoundError):
+        service.get_my_booking(booking_id=full_booking.id, user_id=other_id)
+
+    views, total = service.list_my_bookings(user_id=owner_id, status="confirmed", sort_order="asc")
+    assert total == 1
+    assert views[0].booking.id == full_booking.id
+
+    with pytest.raises(ValidationDomainError):
+        service.list_my_bookings(user_id=owner_id, page=0)
+    with pytest.raises(ValidationDomainError):
+        service.list_my_bookings(user_id=owner_id, status="pending")
+    with pytest.raises(ValidationDomainError):
+        service.list_my_bookings(user_id=owner_id, sort_order="random")
+
+    # Unknown booking cancel returns BookingNotFoundError cleanly
+    with pytest.raises(BookingNotFoundError):
+        service.cancel_booking(booking_id=uuid4(), user_id=owner_id)
