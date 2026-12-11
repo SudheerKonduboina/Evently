@@ -88,6 +88,11 @@ test.describe("Part 5 Section 1 — Live Customer Full-Stack Integration", () =>
       page.getByRole("heading", { name: /Explore upcoming events/i }),
     ).toBeVisible();
 
+    const filtersBtn = page.getByRole("button", { name: /^Filters$/i });
+    if (await filtersBtn.isVisible()) {
+      await filtersBtn.click();
+    }
+
     // Sold-out seeded event ("The Midnight Stage") must have booking disabled
     await page.getByLabel(/Search by event name/i).fill("Midnight Stage");
     await expect(page.getByText("The Midnight Stage")).toBeVisible();
@@ -155,7 +160,15 @@ test.describe("Part 5 Section 1 — Live Customer Full-Stack Integration", () =>
     await page.getByRole("link", { name: "AI Engineering Workshop" }).click();
     await expect(page.getByText(`${initialAvail - 2} / ${totalCap}`)).toBeVisible();
 
+    const openMobileNavIfPresent = async () => {
+      const toggle = page.getByRole("button", { name: /Open navigation menu/i });
+      if (await toggle.isVisible()) {
+        await toggle.click();
+      }
+    };
+
     // 6. Cancel booking in My Bookings and verify seat restoration back to initialAvail
+    await openMobileNavIfPresent();
     await page.getByRole("link", { name: /My Bookings/i }).first().click();
     await expect(page).toHaveURL(/\/bookings$/);
     await page.getByRole("button", { name: /Cancel booking/i }).first().click();
@@ -164,11 +177,13 @@ test.describe("Part 5 Section 1 — Live Customer Full-Stack Integration", () =>
     await expect(page.getByRole("button", { name: /Cancel booking/i })).toHaveCount(0);
     await expect(page.getByRole("button", { name: /Download ticket/i })).toHaveCount(0);
 
+    await openMobileNavIfPresent();
     await page.getByRole("link", { name: /Explore Events/i }).first().click();
     await page.getByRole("link", { name: "AI Engineering Workshop" }).click();
     await expect(page.getByText(`${initialAvail} / ${totalCap}`)).toBeVisible();
 
     // 7. Sign out clears session and subsequent protected route access redirects to /login
+    await openMobileNavIfPresent();
     await page.getByRole("button", { name: /Sign out/i }).click();
     await expect(page).toHaveURL(/\/login$/);
     await page.goto("/bookings");

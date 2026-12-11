@@ -17,8 +17,10 @@ htmlcov/
 
 # Local media uploads
 backend/storage/events/*
+backend/storage/event_images/*
 backend/storage/temporary/*
 !backend/storage/events/.gitkeep
+!backend/storage/event_images/.gitkeep
 !backend/storage/temporary/.gitkeep
 
 # Frontend
