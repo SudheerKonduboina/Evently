@@ -3,6 +3,7 @@
 AI-assisted test specification reviewed against Part 3 Sections 9 and 10.
 """
 
+import pytest
 from fastapi import APIRouter
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, ConfigDict, Field
@@ -133,3 +134,29 @@ def test_cors_and_oversized_json_request_handling() -> None:
     assert oversized.status_code == 413
     assert oversized.json()["error"]["code"] == "FILE_TOO_LARGE"
     assert oversized.headers.get("access-control-allow-origin") == "http://localhost:5173"
+
+
+@pytest.mark.api
+def test_streaming_request_without_content_length_and_invalid_header_trigger_413() -> None:
+    app = create_app(settings=_test_settings(), database_health_check=lambda: True)
+
+    def _chunked_stream():
+        yield b"x" * 300
+        yield b"y" * 300
+
+    with TestClient(app) as client:
+        bad_len = client.post(
+            "/api/auth/login",
+            content=b"{}",
+            headers={"Content-Length": "not-a-number", "Content-Type": "application/json"},
+        )
+        assert bad_len.status_code == 413
+        assert bad_len.json()["error"]["code"] == "FILE_TOO_LARGE"
+
+        streamed = client.post(
+            "/api/auth/login",
+            content=_chunked_stream(),
+            headers={"Content-Type": "application/json"},
+        )
+        assert streamed.status_code == 413
+        assert streamed.json()["error"]["code"] == "FILE_TOO_LARGE"

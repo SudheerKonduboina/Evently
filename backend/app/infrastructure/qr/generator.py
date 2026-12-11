@@ -17,7 +17,7 @@ class QrCodePngGenerator:
     """Generates high-contrast PNG QR codes with a four-module quiet zone."""
 
     def generate(self, payload: str) -> bytes:
-        if not payload:
+        if not payload or not payload.strip():
             raise ValueError("QR payload must not be empty.")
         qr = qrcode.QRCode(
             version=None,

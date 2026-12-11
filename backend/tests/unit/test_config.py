@@ -146,3 +146,21 @@ def test_local_smtp_capture_allows_no_credentials() -> None:
     assert settings.smtp_host == "127.0.0.1"
     assert settings.smtp_port == 1025
     assert isinstance(settings.media_root, Path)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"cors_allowed_origins": []},
+        {"cors_allowed_origins": ["*"]},
+        {"ticket_currency": "IN1"},
+        {"session_max_age_days": 5, "refresh_token_expire_days": 10},
+        {"email_enabled": True, "email_backend": "smtp", "smtp_host": "   "},
+    ],
+)
+def test_config_rejects_invalid_cors_currency_session_and_smtp_host_combinations(
+    overrides: dict[str, object],
+) -> None:
+    with pytest.raises(ValidationError):
+        Settings(**_valid_env(**overrides))

@@ -281,3 +281,67 @@ def test_auth_service_user_lookup_and_password_length_exact_boundaries() -> None
         password="B" * 128,
     )
     assert service.login(email="maxpass@example.com", password="B" * 128).user.id == max_user.id
+
+
+@pytest.mark.unit
+def test_auth_refresh_inactive_user_expired_token_and_jwt_claim_guards() -> None:
+    service, user_repo, session_repo, _, clock, tokens = _build_auth_service()
+    user = service.register(
+        name="Deactivated Later",
+        email="deactivated@example.com",
+        password="StrongPassword123!",
+    )
+    session_res = service.login(email="deactivated@example.com", password="StrongPassword123!")
+
+    # Safe no-op logout with None or unknown refresh token
+    service.logout(None)
+    service.logout("unknown-token-value")
+
+    # Deactivating account blocks subsequent refresh cleanly
+    user.is_active = False
+    with pytest.raises(InvalidTokenError):
+        service.refresh(session_res.refresh_token)
+
+    # Re-enable account and verify expired refresh token raises TokenExpiredError
+    user.is_active = True
+    fresh = service.login(email="deactivated@example.com", password="StrongPassword123!")
+    fresh_row = session_repo.get_by_token_hash(tokens.hash_refresh_token(fresh.refresh_token))
+    assert fresh_row is not None
+    fresh_row.expires_at = clock.now() - timedelta(seconds=1)
+    with pytest.raises(TokenExpiredError):
+        service.refresh(fresh.refresh_token)
+
+    # Non-numeric exp and empty role/jti JWT claims rejected as InvalidTokenError
+    now = clock.now()
+    bad_exp = pyjwt.encode(
+        {
+            "sub": str(user.id),
+            "iss": tokens._issuer,
+            "aud": tokens._audience,
+            "iat": int(now.timestamp()),
+            "exp": "not-an-int",
+            "jti": str(uuid4()),
+            "token_type": "access",
+            "role": "user",
+        },
+        tokens._secret,
+        algorithm="HS256",
+    )
+    missing_role = pyjwt.encode(
+        {
+            "sub": str(user.id),
+            "iss": tokens._issuer,
+            "aud": tokens._audience,
+            "iat": int(now.timestamp()),
+            "exp": int((now + timedelta(minutes=10)).timestamp()),
+            "jti": "",
+            "token_type": "access",
+            "role": "",
+        },
+        tokens._secret,
+        algorithm="HS256",
+    )
+    with pytest.raises(InvalidTokenError):
+        tokens.decode_access_token(bad_exp)
+    with pytest.raises(InvalidTokenError):
+        tokens.decode_access_token(missing_role)

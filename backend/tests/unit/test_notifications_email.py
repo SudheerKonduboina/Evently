@@ -150,4 +150,44 @@ def test_notification_service_skips_dispatch_when_email_disabled() -> None:
         total_price=Decimal("500.00"),
         currency="INR",
     )
-    assert fake_sender.sent_messages == []
+    assert len(fake_sender.sent_messages) == 0
+
+
+@pytest.mark.unit
+def test_smtp_email_sender_supports_ssl_and_plain_local_modes() -> None:
+    ssl_settings = build_test_settings(
+        email_enabled=True,
+        email_backend="smtp",
+        smtp_host="smtp.gmail.com",
+        smtp_port=465,
+        smtp_security="ssl",
+        smtp_username="sender@example.com",
+        smtp_password="app-password",
+    )
+    plain_settings = build_test_settings(
+        email_enabled=True,
+        email_backend="smtp",
+        smtp_host="127.0.0.1",
+        smtp_port=1025,
+        smtp_security="none",
+        smtp_username="",
+        smtp_password="",
+    )
+    fake_sender = FakeEmailSender()
+    NotificationService(
+        settings=ssl_settings, sender=fake_sender, renderer=JinjaEmailTemplateRenderer()
+    ).send_welcome_email(customer_name="Cara", recipient_email="cara@example.com")
+    msg = fake_sender.sent_messages[0]
+
+    with patch("app.infrastructure.email.smtp_client.smtplib.SMTP_SSL") as mock_ssl_cls:
+        ssl_instance = mock_ssl_cls.return_value.__enter__.return_value
+        SmtpEmailSender(settings=ssl_settings).send(msg)
+        ssl_instance.login.assert_called_once_with("sender@example.com", "app-password")
+        ssl_instance.send_message.assert_called_once()
+
+    with patch("app.infrastructure.email.smtp_client.smtplib.SMTP") as mock_plain_cls:
+        plain_instance = mock_plain_cls.return_value.__enter__.return_value
+        SmtpEmailSender(settings=plain_settings).send(msg)
+        plain_instance.starttls.assert_not_called()
+        plain_instance.login.assert_not_called()
+        plain_instance.send_message.assert_called_once()

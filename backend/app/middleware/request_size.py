@@ -4,6 +4,8 @@ import json
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
 from app.core.request_context import request_id_context
 
 ASGIReceive = Callable[[], Awaitable[dict[str, Any]]]
@@ -11,8 +13,14 @@ ASGISend = Callable[[dict[str, Any]], Awaitable[None]]
 ASGIApp = Callable[[dict[str, Any], ASGIReceive, ASGISend], Awaitable[None]]
 
 
-class _PayloadLimitExceeded(Exception):
+class _PayloadLimitExceeded(StarletteHTTPException):
     """Internal signal raised while streaming oversized request bodies."""
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(
+            status_code=413,
+            detail=f"Request body exceeds maximum permitted size of {limit} bytes.",
+        )
 
 
 def _header_value(headers: list[tuple[bytes, bytes]], name: bytes) -> str | None:
@@ -76,7 +84,7 @@ class RequestSizeLimitMiddleware:
                 body = message.get("body", b"")
                 received_bytes += len(body)
                 if received_bytes > limit:
-                    raise _PayloadLimitExceeded()
+                    raise _PayloadLimitExceeded(limit)
             return message
 
         async def tracked_send(message: dict[str, Any]) -> None:

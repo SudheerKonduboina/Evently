@@ -182,3 +182,36 @@ def test_login_rate_limiting_returns_429_with_retry_after() -> None:
         assert throttled.status_code == 429
         assert throttled.json()["error"]["code"] == "RATE_LIMIT_EXCEEDED"
         assert int(throttled.headers["Retry-After"]) >= 1
+
+
+@pytest.mark.api
+@pytest.mark.security
+def test_refresh_csrf_validates_referer_when_origin_absent() -> None:
+    client, _, _ = _create_auth_test_client()
+    with client:
+        client.post(
+            "/api/auth/register",
+            json={
+                "name": "Dana",
+                "email": "dana@example.com",
+                "password": "DanaSecurePassword123!",
+            },
+        )
+        client.post(
+            "/api/auth/login",
+            json={"email": "dana@example.com", "password": "DanaSecurePassword123!"},
+        )
+
+        # Untrusted cross-site Referer without Origin must fail CSRF check
+        bad_referer = client.post(
+            "/api/auth/refresh",
+            headers={"Referer": "https://evil.example/attack"},
+        )
+        assert bad_referer.status_code == 403
+
+        # Trusted same-origin Referer without Origin succeeds cleanly
+        good_referer = client.post(
+            "/api/auth/refresh",
+            headers={"Referer": "http://localhost:5173/bookings"},
+        )
+        assert good_referer.status_code == 200

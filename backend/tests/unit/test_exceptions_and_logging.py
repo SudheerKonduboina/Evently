@@ -8,7 +8,7 @@ import logging
 
 import pytest
 
-from app.core.logging import StructuredJsonFormatter, sanitize_log_value
+from app.core.logging import StructuredJsonFormatter, configure_logging, sanitize_log_value
 from app.exceptions.base import ApplicationError
 from app.exceptions.domain import (
     AuthenticationRequiredError,
@@ -154,3 +154,23 @@ def test_rate_limiter_enforces_limit_isolates_keys_and_recovers_after_window() -
     clock.advance(61.0)
     recovered, _ = limiter.check("login:user-a", limit=3, window_seconds=60)
     assert recovered is True
+
+
+@pytest.mark.unit
+def test_rate_limiter_evicts_entries_when_bounded_and_logging_supports_console() -> None:
+    clock = _FakeClock(initial=100.0)
+    limiter = InMemoryRateLimiter(clock=clock.now, max_entries=2)
+
+    assert limiter.check("k1", limit=2, window_seconds=60) == (True, 0)
+    assert limiter.check("k2", limit=2, window_seconds=60) == (True, 0)
+    # 3rd key forces eviction of oldest key while keeping storage bounded <= max_entries
+    assert limiter.check("k3", limit=2, window_seconds=60) == (True, 0)
+    assert len(limiter._buckets) == 2
+
+    # Empty bucket entry cleanup branch
+    limiter._buckets["k3"].clear()
+    assert limiter.check("k4", limit=2, window_seconds=60) == (True, 0)
+    assert "k3" not in limiter._buckets
+
+    configure_logging(level="INFO", log_format="console")
+    configure_logging(level="INFO", log_format="json")

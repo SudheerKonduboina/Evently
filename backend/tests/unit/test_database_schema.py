@@ -114,3 +114,18 @@ def test_unit_of_work_translates_database_errors_raised_inside_block() -> None:
         raise exc_dup
     session.rollback.assert_called_once()
     session.commit.assert_not_called()
+
+
+@pytest.mark.unit
+def test_translate_database_error_fallback_message_and_commit_failure_translation() -> None:
+    # Driver exposes constraint name in text message without diag.constraint_name
+    orig_msg_only = RuntimeError('duplicate key value violates "uq_events_event_code"')
+    exc_msg_only = IntegrityError("INSERT", {}, orig_msg_only)
+    assert isinstance(translate_database_error(exc_msg_only), DuplicateEventCodeError)
+
+    session = MagicMock()
+    session.commit.side_effect = OperationalError("COMMIT", {}, RuntimeError("connection dropped"))
+    uow = SqlAlchemyUnitOfWork(session)
+    with pytest.raises(DatabaseUnavailableError), uow:
+        pass
+    session.rollback.assert_called_once()

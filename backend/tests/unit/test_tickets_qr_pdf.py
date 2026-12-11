@@ -338,3 +338,15 @@ def test_ticket_service_encodes_canonical_verify_route_and_extracts_qr_url_token
     verified_from_url = service.verify_ticket_token(expected_qr_url)
     assert verified_from_url.is_valid is True
     assert verified_from_url.booking_reference == "BKG-CANON0001"
+
+
+@pytest.mark.unit
+def test_qr_signer_rejects_non_canonical_uuid_and_empty_qr_payload() -> None:
+    signer = HmacTicketSigner(settings=build_test_settings())
+    booking_id = uuid4()
+    valid = signer.sign(booking_id)
+    version, raw_id, sig = valid.split(".")
+    assert signer.verify(f"{version}.{raw_id.upper()}.{sig}") is None
+
+    with pytest.raises(ValueError):
+        QrCodePngGenerator().generate("   ")
