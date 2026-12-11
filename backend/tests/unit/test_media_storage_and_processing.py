@@ -91,6 +91,12 @@ def test_pillow_processor_rejects_disguised_html_svg_gif_corrupted_and_oversized
     with pytest.raises(ValidationDomainError):
         processor.process(large_dim_jpeg)
 
+    valid_png = bytearray(_make_image_bytes(fmt="PNG", size=(16, 16)))
+    idat_idx = valid_png.index(b"IDAT")
+    valid_png[idat_idx + 6] ^= 0xFF
+    with pytest.raises(ValidationDomainError):
+        processor.process(bytes(valid_png))
+
 
 @pytest.mark.unit
 def test_local_media_storage_prevents_traversal_and_writes_atomically(tmp_path: Path) -> None:
