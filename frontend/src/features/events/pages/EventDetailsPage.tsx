@@ -17,6 +17,7 @@ import {
   formatEventDateTime,
 } from "../../../utils/formatters";
 import { resolveMediaUrl } from "../../../utils/media";
+import { BookEventDialog } from "../../bookings/components/BookEventDialog";
 import { getEventById } from "../services/events.service";
 
 export function EventDetailsPage() {
@@ -25,6 +26,7 @@ export function EventDetailsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [imageError, setImageError] = useState(false);
+  const [bookingDialogOpen, setBookingDialogOpen] = useState(false);
 
   const loadEvent = useCallback(async () => {
     if (!eventId) {
@@ -184,12 +186,24 @@ export function EventDetailsPage() {
               </Alert>
             ) : null}
 
-            <Button className="w-full" size="lg" disabled={!event.is_bookable}>
+            <Button
+              className="w-full"
+              size="lg"
+              disabled={!event.is_bookable}
+              onClick={() => setBookingDialogOpen(true)}
+            >
               {event.is_bookable ? "Book tickets" : "Booking unavailable"}
             </Button>
           </Card>
         </div>
       </div>
+
+      <BookEventDialog
+        event={event}
+        isOpen={bookingDialogOpen}
+        onClose={() => setBookingDialogOpen(false)}
+        onBooked={() => void loadEvent()}
+      />
     </div>
   );
 }

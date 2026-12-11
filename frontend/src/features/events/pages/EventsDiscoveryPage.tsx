@@ -1,6 +1,6 @@
 import { Filter, Search, SlidersHorizontal, Ticket, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 
 import { EmptyState } from "../../../components/feedback/EmptyState";
 import { ErrorState } from "../../../components/feedback/ErrorState";
@@ -10,7 +10,6 @@ import { Button } from "../../../components/ui/Button";
 import { Input } from "../../../components/ui/Input";
 import { Select } from "../../../components/ui/Select";
 import { Skeleton } from "../../../components/ui/Skeleton";
-import { ROUTES } from "../../../routes/paths";
 import { useAuthStore } from "../../../stores/auth.store";
 import type { PaginationMeta } from "../../../types/api";
 import {
@@ -23,6 +22,7 @@ import {
 } from "../../../types/event";
 import { normalizeApiError } from "../../../utils/errors";
 import { formatCategoryLabel } from "../../../utils/formatters";
+import { BookEventDialog } from "../../bookings/components/BookEventDialog";
 import { EventCard } from "../components/EventCard";
 import { listUpcomingEvents, searchEvents } from "../services/events.service";
 
@@ -61,9 +61,9 @@ function hasActiveFilters(params: EventSearchParams): boolean {
 }
 
 export function EventsDiscoveryPage() {
-  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const user = useAuthStore((state) => state.user);
+  const [selectedEvent, setSelectedEvent] = useState<EventItem | null>(null);
 
   const committedFilters = useMemo<EventSearchParams>(() => {
     const sortBy = (searchParams.get("sort_by") as EventSortField | null) ?? "event_datetime";
@@ -434,9 +434,7 @@ export function EventsDiscoveryPage() {
                   <EventCard
                     key={event.id}
                     event={event}
-                    onBook={(selected) =>
-                      navigate(`${ROUTES.eventDetails(selected.id)}?book=1`)
-                    }
+                    onBook={(selected) => setSelectedEvent(selected)}
                   />
                 ))}
               </div>
@@ -451,6 +449,13 @@ export function EventsDiscoveryPage() {
           )}
         </section>
       </div>
+
+      <BookEventDialog
+        event={selectedEvent}
+        isOpen={Boolean(selectedEvent)}
+        onClose={() => setSelectedEvent(null)}
+        onBooked={() => setReloadTick((n) => n + 1)}
+      />
     </div>
   );
 }
